@@ -8,7 +8,17 @@
     <title>video_rater</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- 画面の部品が動き出すまでの表示．動き出すと置き換わる． -->
+      <div style="font-family: sans-serif; margin: 3em; line-height: 1.8">
+        <p>video_rater を読み込んでいます…</p>
+        <p style="font-size: 0.9em">
+          この表示のまま変わらない場合は，ブラウザを再読み込みしてください．
+          それでも変わらないときは，ブラウザが古いか，画面のビルド（./setup.sh）が完了していない可能性があります．
+          Google Chrome の新しい版で，起動時に表示されたURLを開いてください．
+        </p>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

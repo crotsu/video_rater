@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import mimetypes
 import re
 import sqlite3
 import subprocess
@@ -27,6 +28,11 @@ from .config import ConfigStore
 from .media import MediaCache, MediaWorker
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+# 画面の資材の種類をOSの設定に任せない（nosniff のため，誤った種類だと画面が真っ白になる）．
+for _type, _ext in (("text/javascript", ".js"), ("text/css", ".css"), ("text/html", ".html"),
+                    ("image/svg+xml", ".svg"), ("application/json", ".json")):
+    mimetypes.add_type(_type, _ext)
 CSRF_HEADER = "x-requested-with"
 CSRF_VALUE = "video_rater"
 CSP = (
@@ -192,9 +198,13 @@ class Guard:
             if not hmac.compare_digest(given, self.rt.token):
                 return _unauthorized_page()
             # 合言葉をCookieに移し，URLから消す．
+            # 自動で切り替わらないブラウザのために，押して進めるリンクも置く．
             resp = HTMLResponse(
                 "<!doctype html><meta charset='utf-8'>"
-                "<meta http-equiv='refresh' content='0;url=/'><title>video_rater</title>")
+                "<meta http-equiv='refresh' content='0;url=/'><title>video_rater</title>"
+                "<body style='font-family:sans-serif;margin:3em'>"
+                "<p>video_rater を開いています．画面が切り替わらない場合は，"
+                "<a href='/'>ここを押してください</a>．</p></body>")
             resp.set_cookie(self.rt.cookie, self.rt.token, max_age=365 * 86400,
                             httponly=True, samesite="strict", path="/")
             return resp
