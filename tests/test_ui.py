@@ -1,0 +1,361 @@
+"""画面の試験（A09，A10，連続採点）．実際に起動したアプリを，Chromeで操作する．
+
+合成動画1,005本を登録した一覧で行う．
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+import httpx
+import pytest
+
+import make_videos
+from conftest import HEADERS, ROOT
+
+PORT = 18766
+BASE = f"http://127.0.0.1:{PORT}"
+MEDIA = re.compile(r"/media/(video|preview)/([^?]+)")
+
+pytestmark = pytest.mark.skipif(
+    not (ROOT / "frontend" / "dist").is_dir(), reason="frontend/dist がまだない")
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory, sources):
+    tmp = tmp_path_factory.mktemp("ui")
+    library = tmp / "videos"
+    make_videos.many(library, 1000)
+    # 名前順で先頭に来るようにして，プレビューが先に作られるようにする
+    for key, name in (("four", "0_四色"), ("tall", "0_縦"), ("short", "0_短い"),
+                      ("silent", "0_音声なし"), ("other", "0_other")):
+        shutil.copy(sources[key], library / f"{name}.mp4")
+    env = dict(os.environ, VIDEO_RATER_CONFIG_DIR=str(tmp / "config"),
+               VIDEO_RATER_PORT=str(PORT), VIDEO_RATER_NO_BROWSER="1")
+    proc = subprocess.Popen([sys.executable, "-m", "app"], cwd=ROOT / "backend", env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        url = None
+        for _ in range(3):
+            found = re.search(r"http://\S+token=\S+", proc.stdout.readline())
+            if found:
+                url = found.group(0)
+                break
+        assert url
+        http = httpx.Client(base_url=BASE, headers=HEADERS, timeout=30)
+        for _ in range(100):
+            try:
+                if http.get(url).status_code == 200:
+                    break
+            except httpx.TransportError:
+                time.sleep(0.1)
+        r = http.post("/api/settings", json={
+            "video_dir": str(library), "db_path": str(tmp / "r.sqlite3"), "create_db": True})
+        assert r.status_code == 200, r.text
+        deadline = time.time() + 600
+        while time.time() < deadline:
+            state = http.get("/api/state").json()
+            if not state["scan"]["running"]:
+                head = http.get("/api/videos", params={"q": "0_"}).json()
+                if len(head) == 5 and all(v["preview"] for v in head):
+                    break
+            time.sleep(0.5)
+        else:
+            raise AssertionError("プレビューの生成が終わらない")
+        assert state["counts"]["total"] == 1005
+        yield {"url": url, "http": http}
+        http.close()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+@pytest.fixture(scope="module")
+def browser():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        try:
+            b = p.chromium.launch(channel="chrome", headless=True)
+        except Exception as exc:  # Chromeがない環境
+            pytest.skip(f"Chromeを起動できない: {exc}")
+        yield b
+        b.close()
+
+
+@pytest.fixture
+def page(server, browser):
+    context = browser.new_context(viewport={"width": 1280, "height": 800})
+    page = context.new_page()
+    requests: list[str] = []
+    page.on("request", lambda r: requests.append(r.url))
+    page.requests = requests
+    page.goto(server["url"])
+    page.wait_for_selector("[data-testid=card]")
+    yield page
+    # 画面が出した要求は，すべてこのPCのアプリ宛て
+    outside = [u for u in requests if not u.startswith((BASE + "/", "data:", "blob:"))]
+    context.close()
+    assert outside == []
+
+
+def media_requests(page) -> list[tuple[str, str]]:
+    return [m.groups() for m in map(MEDIA.search, page.requests) if m]
+
+
+def center(locator) -> tuple[float, float]:
+    box = locator.bounding_box()
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 3
+
+
+def previews(page) -> int:
+    return page.locator("video").count()
+
+
+def test_a10_thousand_cards_no_video_loading_until_hover_settles(page):
+    start = time.perf_counter()
+    page.reload()
+    page.wait_for_selector("[data-testid=card]")
+    assert time.perf_counter() - start < 2.0  # 一覧の初期表示（暫定目標）
+    assert page.get_by_test_id("count").inner_text() == "1005 件"
+    cards = page.get_by_test_id("card")
+    assert 10 <= cards.count() < 80  # 表示範囲だけを描画している
+    page.wait_for_timeout(500)
+    assert previews(page) == 0
+    assert media_requests(page) == []
+
+    # 複数のカード上を素早く通過する
+    points = [center(cards.nth(i)) for i in range(5)]
+    for _ in range(3):
+        for x, y in points:
+            page.mouse.move(x, y, steps=2)
+            page.wait_for_timeout(60)
+    page.mouse.move(600, 5)  # カードの外へ
+    page.wait_for_timeout(700)
+    assert previews(page) == 0
+    assert media_requests(page) == []
+
+    # 1枚で静止する
+    first = cards.nth(0)
+    first_id = first.get_attribute("data-video-id")
+    page.mouse.move(*center(first))
+    page.wait_for_selector("video.preview.shown")
+    assert previews(page) == 1
+    info = page.evaluate(
+        "() => { const v = document.querySelector('video');"
+        " return {muted: v.muted, loop: v.loop, paused: v.paused, controls: v.controls}; }")
+    assert info == {"muted": True, "loop": True, "paused": False, "controls": False}
+    assert set(media_requests(page)) == {("preview", first_id)}
+
+    # 別のカードへ移ると，前のプレビューはすぐ消え，同時再生は1本まで
+    second = cards.nth(1)
+    second_id = second.get_attribute("data-video-id")
+    page.mouse.move(*center(second), steps=3)
+    page.wait_for_timeout(100)
+    assert previews(page) == 0
+    page.wait_for_selector("video.preview.shown")
+    assert previews(page) == 1
+    assert set(media_requests(page)) == {("preview", first_id), ("preview", second_id)}
+
+    # スクロールしても，離れても，止まる
+    page.mouse.wheel(0, 1500)
+    page.wait_for_timeout(150)
+    assert previews(page) == 0
+    page.mouse.move(600, 5)
+    page.wait_for_timeout(600)
+    assert previews(page) == 0
+    assert not [m for m in media_requests(page) if m[0] == "video"]
+
+
+SAMPLE = """() => {
+  const v = document.querySelector('video[data-testid=preview]');
+  if (!v || v.readyState < 2) return null;
+  const c = document.createElement('canvas'); c.width = 8; c.height = 8;
+  const g = c.getContext('2d'); g.drawImage(v, 0, 0, 8, 8);
+  const d = g.getImageData(4, 4, 1, 1).data;
+  const name = {'100': '赤', '010': '緑', '001': '青', '110': '黄'}[
+    [d[0], d[1], d[2]].map(x => x > 128 ? 1 : 0).join('')] || '?';
+  return {t: v.currentTime, color: name, duration: v.duration, muted: v.muted,
+          audio: v.webkitAudioDecodedByteCount || 0};
+}"""
+
+
+def test_a09_hover_plays_scenes_every_20_seconds_then_stops(page):
+    page.get_by_test_id("search").fill("0_四色")
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=count]').innerText === '1 件'")
+    card = page.get_by_test_id("card").first
+    video_id = card.get_attribute("data-video-id")
+    assert previews(page) == 0
+    page.mouse.move(*center(card))
+    page.wait_for_selector("video.preview.shown")
+
+    samples = []
+    started = time.perf_counter()
+    while time.perf_counter() - started < 11:
+        s = page.evaluate(SAMPLE)
+        if s:
+            samples.append((time.perf_counter(), s))
+        page.wait_for_timeout(80)
+    first = samples[0][1]
+    assert abs(first["duration"] - 8.0) < 0.1
+    assert all(s["muted"] and s["audio"] == 0 for _, s in samples)  # 無音
+    # 場面ごとの色：0〜2秒＝原本0秒〜（赤），2〜4秒＝20秒〜（緑），4〜6秒＝40秒〜（青），6〜8秒＝60秒〜（黄）
+    expected = ["赤", "緑", "青", "黄"]
+    for _, s in samples:
+        t = s["t"] % 8
+        if min(t % 2, 2 - t % 2) > 0.25:  # 場面の切り替わり付近は除く
+            assert s["color"] == expected[int(t // 2)], s
+    order = []
+    for _, s in samples:
+        if s["color"] != "?" and (not order or order[-1] != s["color"]):
+            order.append(s["color"])
+    assert order[:5] == ["赤", "緑", "青", "黄", "赤"]  # 最後まで進んだら冒頭に戻る
+    # 4場面を約8秒で一巡する
+    wraps = [(a[0], b[0]) for a, b in zip(samples, samples[1:]) if b[1]["t"] < a[1]["t"]]
+    assert wraps
+    first_wrap = wraps[0][1] - (samples[0][0] - samples[0][1]["t"])
+    assert 7.0 < first_wrap < 9.5
+    assert "〜" in page.locator(".time-in-source").inner_text()  # 原本での時刻を表示
+
+    # マウスを外すと止まる
+    page.mouse.move(600, 5)
+    page.wait_for_timeout(200)
+    assert previews(page) == 0
+
+    # クリックで本編を開く．プレビューで見た位置は本編に持ち込まない
+    page.mouse.move(*center(card))
+    page.wait_for_selector("video.preview.shown")
+    page.wait_for_timeout(2500)
+    card.click()
+    player = page.get_by_test_id("player")
+    player.wait_for()
+    assert page.locator("video").count() == 1
+    assert f"/media/video/{video_id}" in player.get_attribute("src")
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=player]').readyState >= 2")
+    state = page.evaluate(
+        "() => { const v = document.querySelector('[data-testid=player]');"
+        " return {t: v.currentTime, duration: v.duration, controls: v.controls}; }")
+    assert state["t"] < 1.5 and abs(state["duration"] - 65) < 0.5 and state["controls"]
+    assert page.get_by_test_id("score").input_value() == ""  # ホバーだけでは何も記録されない
+
+
+def test_scoring_flow_save_and_next_keeps_list_state(page, server):
+    http = server["http"]
+    page.get_by_test_id("filter-rated").select_option("unrated")
+    page.get_by_test_id("sort").select_option("duration")
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=count]').innerText === '1005 件'")
+    grid = page.get_by_test_id("grid")
+    grid.evaluate("el => el.scrollTop = 2400")
+    page.wait_for_timeout(300)
+    card = page.get_by_test_id("card").nth(8)
+    first_id = card.get_attribute("data-video-id")
+    order = [v["video_id"] for v in http.get(
+        "/api/videos", params={"rated": "unrated", "sort": "duration"}).json()]
+    index = order.index(first_id)
+    card.click()
+    page.get_by_test_id("watch").wait_for()
+    assert page.locator(".position").inner_text() == f"{index + 1} / 1005"
+    left_at = grid.evaluate("el => el.scrollTop")  # クリック時の位置
+    assert left_at > 2000
+
+    # 範囲外の得点は保存されず，入力は残る
+    page.get_by_test_id("score").fill("101")
+    page.get_by_test_id("memo").fill("一行目\n二行目：日本語のメモ")
+    page.get_by_test_id("save").click()
+    assert "0〜100" in page.get_by_test_id("save-error").inner_text()
+    assert page.get_by_test_id("memo").input_value() == "一行目\n二行目：日本語のメモ"
+    assert http.get(f"/api/videos/{first_id}").json()["score"] is None
+
+    # 未保存のまま戻ろうとすると確認が出る．やめれば入力は残る
+    page.get_by_test_id("back").click()
+    page.get_by_test_id("dialog").wait_for()
+    page.get_by_test_id("dialog-cancel").click()
+    assert page.get_by_test_id("memo").input_value() == "一行目\n二行目：日本語のメモ"
+
+    # ジャンルを追加して，保存して次へ
+    page.get_by_role("button", name="＋ 追加").click()
+    page.get_by_test_id("new-genre").fill("試験ジャンル")
+    page.get_by_test_id("add-genre").click()
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=genre]').selectedOptions[0].text === '試験ジャンル'")
+    page.get_by_test_id("score").fill("85")
+    page.get_by_test_id("save-next").click()
+    page.wait_for_function(
+        f"() => document.querySelector('.position').innerText === '{index + 2} / 1005'")
+    saved = http.get(f"/api/videos/{first_id}").json()
+    assert (saved["score"], saved["memo"]) == (85, "一行目\n二行目：日本語のメモ")
+    assert saved["genre_id"] is not None
+    assert page.get_by_test_id("score").input_value() == ""  # 次の動画は未採点
+
+    # 0点も保存できる（未採点とは別）
+    second_id = order[index + 1]
+    page.get_by_test_id("score").fill("0")
+    page.get_by_test_id("save").click()
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=save-state]').innerText === '保存しました．'")
+    assert http.get(f"/api/videos/{second_id}").json()["score"] == 0
+
+    # スキップ：保存せず，未採点のまま次へ
+    third_id = order[index + 2]
+    page.get_by_test_id("skip").click()
+    page.wait_for_function(
+        f"() => document.querySelector('.position').innerText === '{index + 3} / 1005'")
+    page.get_by_test_id("skip").click()
+    assert http.get(f"/api/videos/{third_id}").json()["score"] is None
+
+    # 一覧へ戻ると，条件と位置が残り，採点した2本は未採点の一覧から外れている
+    page.get_by_test_id("back").click()
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=count]').innerText === '1003 件'")
+    assert page.get_by_test_id("filter-rated").input_value() == "unrated"
+    assert page.get_by_test_id("sort").input_value() == "duration"
+    assert grid.evaluate("el => el.scrollTop") == left_at
+    assert page.locator("video").count() == 0
+
+    # 再読み込みしても，保存した値を確認・編集できる
+    page.reload()
+    page.wait_for_selector("[data-testid=card]")
+    page.get_by_test_id("filter-rated").select_option("rated")
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=count]').innerText === '2 件'")
+    page.locator(f"[data-video-id='{first_id}']").click()
+    page.get_by_test_id("watch").wait_for()
+    assert page.get_by_test_id("score").input_value() == "85"
+    assert page.get_by_test_id("memo").input_value() == "一行目\n二行目：日本語のメモ"
+    page.get_by_test_id("memo").fill("書き直したメモ")
+    page.get_by_test_id("save").click()
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=save-state]').innerText === '保存しました．'")
+    assert http.get(f"/api/videos/{first_id}").json()["memo"] == "書き直したメモ"
+
+    # 最後の1本で「保存して次へ」を押すと完了を表示する
+    if page.locator(".position").inner_text() == "1 / 2":
+        page.get_by_test_id("skip").click()
+        page.wait_for_function(
+            "() => document.querySelector('.position').innerText === '2 / 2'")
+    page.get_by_test_id("memo").wait_for()
+    page.get_by_test_id("save-next").click()
+    page.get_by_test_id("finished").wait_for()
+
+
+def test_manage_view_shows_counts_and_backup(page):
+    page.get_by_test_id("nav-manage").click()
+    page.get_by_test_id("manage").wait_for()
+    assert page.get_by_test_id("count-total").inner_text() == "1005"
+    assert "動画 1005 本" in page.get_by_test_id("scan-result").inner_text()
+    page.get_by_test_id("backup").click()
+    page.get_by_test_id("manage-message").wait_for()
+    assert "バックアップを作りました" in page.get_by_test_id("manage-message").inner_text()
+    page.get_by_test_id("nav-list").click()
+    page.wait_for_selector("[data-testid=card]")

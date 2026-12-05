@@ -20,3 +20,17 @@
 
 - 文書で `**` による強調を使わない．
 - 実装後は受入試験（A01〜）の結果と未達項目を報告する．
+
+## コマンド
+
+- 準備：`./setup.sh`（初回のみ）　起動：`./start.sh`
+- 試験：`backend/.venv/bin/python -m pytest`（画面の試験を除くなら `--deselect tests/test_ui.py`）
+- 画面を変更したら `cd frontend && npm run build`．試験は `frontend/dist` を使う
+- 手動確認用の合成動画：`python3 tests/make_videos.py 出力フォルダ --count 30`
+
+## 構成
+
+- `backend/app/`：FastAPI．`db.py`（スキーマ版・バックアップ），`scanner.py`（走査・再対応付け），`media.py`（サムネイル・プレビュー生成），`main.py`（API・配信・アクセス制限）
+- `frontend/src/`：React + TypeScript．一覧（`ListView`），視聴・採点（`WatchView`），管理・設定（`ManageView`）
+- `tools/verify_handover.py`：引継ぎの検証プログラム．アプリのコードを import しないこと
+- DBのスキーマを変えるときは，版を上げて `docs/database.md` を更新する
