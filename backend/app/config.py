@@ -1,4 +1,4 @@
-"""端末内の設定（動画フォルダとDBの場所）とセッショントークンの保存．
+"""端末内の設定（動画フォルダ，DB，サムネイル・プレビューの場所）とセッショントークンの保存．
 
 設定はリポジトリの外，利用者だけが読める場所に置く．
 """
@@ -12,14 +12,31 @@ import sys
 from pathlib import Path
 
 
+OLD_NAME = "video_rater"  # 改称前の名前
+
+
+def adopt_old_dir(new: Path, old: Path) -> None:
+    """改称前の設定フォルダが残っていて，新しい名前のものがまだなければ，名前を変えて引き継ぐ．
+
+    設定，起動時の合言葉，既定の場所に作ったサムネイルとプレビューがそのまま移る．
+    """
+    try:
+        if old.is_dir() and not new.exists():
+            old.rename(new)
+    except OSError:
+        pass  # 引き継げなければ，新しい設定で始める
+
+
 def default_config_dir() -> Path:
-    env = os.environ.get("VIDEO_RATER_CONFIG_DIR")
+    env = os.environ.get("VIDEORANK_CONFIG_DIR")
     if env:
         return Path(env)
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "video_rater"
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "video_rater"
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config"))
+    adopt_old_dir(base / "VideoRank", base / OLD_NAME)
+    return base / "VideoRank"
 
 
 def _write_private(path: Path, text: str) -> None:
@@ -37,11 +54,13 @@ class ConfigStore:
         self._file = self.dir / "config.json"
         self.video_dir: str | None = None
         self.db_path: str | None = None
+        self.cache_dir: str | None = None  # None なら既定の場所（設定フォルダの cache）
         if self._file.is_file():
             try:
                 data = json.loads(self._file.read_text(encoding="utf-8"))
                 self.video_dir = data.get("video_dir") or None
                 self.db_path = data.get("db_path") or None
+                self.cache_dir = data.get("cache_dir") or None
             except (OSError, ValueError):
                 pass
 
@@ -50,16 +69,22 @@ class ConfigStore:
         return bool(self.video_dir and self.db_path)
 
     @property
-    def cache_root(self) -> Path:
+    def default_cache_root(self) -> Path:
         return self.dir / "cache"
 
-    def save(self, video_dir: str, db_path: str) -> None:
+    @property
+    def cache_root(self) -> Path:
+        """サムネイルとプレビューを置くフォルダ．この下に，DBごとのフォルダを作る．"""
+        return Path(self.cache_dir) if self.cache_dir else self.default_cache_root
+
+    def save(self, video_dir: str, db_path: str, cache_dir: str | None = None) -> None:
         self.video_dir = video_dir
         self.db_path = db_path
+        self.cache_dir = cache_dir or None
         _write_private(
             self._file,
             json.dumps(
-                {"video_dir": video_dir, "db_path": db_path},
+                {"video_dir": video_dir, "db_path": db_path, "cache_dir": self.cache_dir},
                 ensure_ascii=False,
                 indent=2,
             ),

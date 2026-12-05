@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, formatBytes, formatDuration, statusLabel } from "./api";
-import type { Genre, VideoDetail } from "./api";
+import type { Genre, Label, VideoDetail } from "./api";
+import { LabelPicker } from "./Labels";
 
 interface Props {
   videoId: string;
   ids: string[]; // 一覧を開いた時点の並び．「次へ」はこの順に進む
   genres: Genre[];
+  names: Label[];
   scoreMin: number;
   scoreMax: number;
   onNavigate: (id: string) => void;
@@ -19,6 +21,7 @@ interface Props {
 interface Form {
   title: string;
   genreIds: number[]; // 昇順
+  nameIds: number[]; // 昇順
   score: string; // 空文字は未採点
   memo: string;
 }
@@ -43,13 +46,14 @@ function toForm(d: VideoDetail): Form {
   return {
     title: d.title,
     genreIds: [...d.genre_ids].sort((a, b) => a - b),
+    nameIds: [...d.name_ids].sort((a, b) => a - b),
     score: d.score === null ? "" : String(d.score),
     memo: d.memo,
   };
 }
 
 export function WatchView(props: Props) {
-  const { videoId, ids, genres, scoreMin, scoreMax, setDirty, guarded } = props;
+  const { videoId, ids, genres, names, scoreMin, scoreMax, setDirty, guarded } = props;
   const [detail, setDetail] = useState<VideoDetail | null>(null);
   const [form, setForm] = useState<Form | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -59,7 +63,6 @@ export function WatchView(props: Props) {
   const [finished, setFinished] = useState(false);
   const [playError, setPlayError] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const [newGenre, setNewGenre] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -71,7 +74,6 @@ export function WatchView(props: Props) {
     setNotice(null);
     setFinished(false);
     setPlayError(false);
-    setNewGenre(null);
     api.video(videoId).then(
       (d) => {
         if (!current) return;
@@ -89,6 +91,7 @@ export function WatchView(props: Props) {
     if (!detail || !form) return false;
     const base = toForm(detail);
     return base.title !== form.title || base.genreIds.join(",") !== form.genreIds.join(",") ||
+      base.nameIds.join(",") !== form.nameIds.join(",") ||
       base.score !== form.score.trim() || base.memo !== form.memo;
   }, [detail, form]);
 
@@ -110,11 +113,6 @@ export function WatchView(props: Props) {
     setNotice(null);
   };
 
-  const toggleGenre = (id: number) =>
-    update("genreIds", form && form.genreIds.includes(id)
-      ? form.genreIds.filter((g) => g !== id)
-      : [...(form?.genreIds ?? []), id].sort((a, b) => a - b));
-
   const save = useCallback(async (): Promise<boolean> => {
     if (!form || saving) return false;
     const text = form.score.trim();
@@ -134,7 +132,7 @@ export function WatchView(props: Props) {
     setSaveError(null);
     try {
       const saved = await api.saveEvaluation(videoId, {
-        title: form.title, genre_ids: form.genreIds, score, memo: form.memo,
+        title: form.title, genre_ids: form.genreIds, name_ids: form.nameIds, score, memo: form.memo,
       });
       setDetail(saved);
       setForm(toForm(saved));
@@ -187,18 +185,16 @@ export function WatchView(props: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const addGenre = async () => {
-    const name = (newGenre ?? "").trim();
-    if (!name) return;
+  const addLabel = (kind: "genres" | "names", field: "genreIds" | "nameIds") => async (name: string) => {
     try {
-      const created = await api.addGenre(name);
+      const created = await api[kind].add(name);
       await props.onGenresChanged();
-      setForm((f) => (f ? { ...f, genreIds: [...new Set([...f.genreIds, created.genre_id])].sort((a, b) => a - b) } : f));
+      setForm((f) => (f ? { ...f, [field]: [...new Set([...f[field], created.id])].sort((x, y) => x - y) } : f));
       setNotice(null);
-      setNewGenre(null);
       setSaveError(null);
     } catch (e) {
       setSaveError((e as Error).message);
+      throw e;
     }
   };
 
@@ -267,34 +263,10 @@ export function WatchView(props: Props) {
             <input type="text" value={form.title} data-testid="title"
               onChange={(e) => update("title", e.target.value)} />
           </label>
-          <div className="field" role="group" aria-label="ジャンル">
-            <span>ジャンル（複数選べます．押すたびに付け外し）</span>
-            <div className="genre-picker" data-testid="genres">
-              {genres.map((g) => {
-                const on = form.genreIds.includes(g.genre_id);
-                return (
-                  <button type="button" key={g.genre_id} className={on ? "genre-toggle on" : "genre-toggle"}
-                    aria-pressed={on} data-testid="genre-toggle"
-                    onClick={() => toggleGenre(g.genre_id)}>
-                    {g.name}
-                  </button>
-                );
-              })}
-              {genres.length === 0 && <span className="muted">（ジャンルはまだありません）</span>}
-              <button type="button" className="ghost" onClick={() => setNewGenre(newGenre === null ? "" : null)}>
-                {newGenre === null ? "＋ 追加" : "やめる"}
-              </button>
-            </div>
-          </div>
-          {newGenre !== null && (
-            <div className="row">
-              <input type="text" value={newGenre} placeholder="新しいジャンル名" autoFocus
-                data-testid="new-genre"
-                onChange={(e) => setNewGenre(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addGenre(); } }} />
-              <button type="button" onClick={() => void addGenre()} data-testid="add-genre">追加</button>
-            </div>
-          )}
+          <LabelPicker title="名前" testid="name" labels={names} selected={form.nameIds}
+            onChange={(ids) => update("nameIds", ids)} onAdd={addLabel("names", "nameIds")} />
+          <LabelPicker title="ジャンル" testid="genre" labels={genres} selected={form.genreIds}
+            onChange={(ids) => update("genreIds", ids)} onAdd={addLabel("genres", "genreIds")} />
           <label>得点（{scoreMin}〜{scoreMax}．空欄は未採点）
             <div className="row">
               <input type="number" className="score-input" min={scoreMin} max={scoreMax} step={1}

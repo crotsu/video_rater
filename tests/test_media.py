@@ -122,6 +122,69 @@ def test_regenerate_rebuilds_previews_and_keeps_everything_else(client, library)
     assert not list(cache.tmp.iterdir())
 
 
+def test_cache_location_can_be_chosen_and_existing_cache_moves(make_client, library, tmp_path):
+    client = make_client()
+    db_path = tmp_path / "r.sqlite3"
+    client.setup(library, db_path)
+    client.wait_media()
+    state = client.http.get("/api/state").json()
+    default_root = client.config.default_cache_root
+    assert state["cache_dir_is_default"] is True and state["cache_dir"] == str(default_root)
+    video = client.by_title("四色")
+    old_preview = client.app.state.rt.cache.media_path("preview", video["video_id"])
+    inode = old_preview.stat().st_ino
+    evaluation = {"score": 55, "memo": "場所を変えても残る"}
+    client.http.put(f"/api/videos/{video['video_id']}/evaluation", json=evaluation)
+
+    def apply(cache_dir):
+        return client.http.post("/api/settings", json={
+            "video_dir": str(library), "db_path": str(db_path), "cache_dir": cache_dir})
+
+    # 使えない場所は理由を示して断り，設定を変えない
+    (tmp_path / "file.txt").write_text("x")
+    for bad, word in ((str(library), "動画フォルダの外"), (str(library / "sub"), "動画フォルダの外"),
+                      ("relative/dir", "絶対パス"), (str(tmp_path / "file.txt"), "フォルダを指定"),
+                      (str(tmp_path / "no" / "such"), "親フォルダ")):
+        r = apply(bad)
+        assert r.status_code == 400 and word in r.json()["detail"], bad
+    assert client.http.get("/api/state").json()["cache_dir_is_default"] is True
+    assert not (library / "sub").exists()
+
+    # 指定した場所へ，作成済みのサムネイルとプレビューを移す（作り直さない）
+    chosen = tmp_path / "自分で決めた場所"
+    assert apply(str(chosen)).status_code == 200
+    client.wait_scan()
+    media = client.wait_media()
+    state = client.http.get("/api/state").json()
+    assert (state["cache_dir"], state["cache_dir_is_default"]) == (str(chosen), False)
+    assert media["posters_ready"] == 5 and media["previews_ready"] == 5
+    new_preview = client.app.state.rt.cache.media_path("preview", video["video_id"])
+    assert chosen in new_preview.parents and new_preview.stat().st_ino == inode
+    assert not old_preview.exists() and not list(default_root.glob("*/previews/*.mp4"))
+    assert len(list(chosen.glob("*/posters/*.jpg"))) == 5
+    assert client.http.get(f"/media/preview/{video['video_id']}").status_code == 200
+    saved = client.http.get(f"/api/videos/{video['video_id']}").json()
+    assert (saved["score"], saved["memo"]) == (55, "場所を変えても残る")
+    client.close()
+
+    # 再起動後も同じ場所を使う．cache_dir を送らない要求では場所を変えない
+    again = make_client()
+    assert again.http.get("/api/state").json()["cache_dir"] == str(chosen)
+    again.setup(library, db_path, create=False)
+    assert again.http.get("/api/state").json()["cache_dir"] == str(chosen)
+    assert again.wait_media()["previews_ready"] == 5
+
+    # 空欄で既定の場所に戻すと，また移す
+    r = again.http.post("/api/settings", json={
+        "video_dir": str(library), "db_path": str(db_path), "cache_dir": ""})
+    assert r.status_code == 200
+    again.wait_scan()
+    again.wait_media()
+    assert again.http.get("/api/state").json()["cache_dir_is_default"] is True
+    assert len(list(default_root.glob("*/previews/*.mp4"))) == 5
+    assert not list(chosen.glob("*/previews/*.mp4"))
+
+
 def test_preview_shapes(client):
     client.wait_media()
     cache = client.app.state.rt.cache

@@ -1,4 +1,6 @@
-# video_rater 開発制約
+# VideoRank 開発制約
+
+アプリの名前は VideoRank（旧称 video_rater）．リポジトリ名，設定フォルダ，環境変数，DBの `created_by` も VideoRank に揃えた．旧称の設定フォルダ（`~/Library/Application Support/video_rater`）が残っている端末では，起動時に新しい名前へ移す．
 
 開発の基準は `docs/requirements.md` とする．R01〜R05は確定要件であり，変更には利用者の承認が必要．第12節は未承認の検討事項であり，確定扱いしない．
 

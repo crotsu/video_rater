@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -28,7 +30,7 @@ from .media import MediaCache, MediaWorker
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 CSRF_HEADER = "x-requested-with"
-CSRF_VALUE = "video_rater"
+CSRF_VALUE = "VideoRank"
 CSP = (
     "default-src 'self'; img-src 'self' data:; media-src 'self'; "
     "style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; "
@@ -76,10 +78,12 @@ class Runtime:
             except dbm.DbError as exc:
                 self.db_error = str(exc)
                 return
-            db_id = meta.get("db_id", "")
-            if not re.fullmatch(r"[0-9a-fA-F-]{8,64}", db_id):
-                db_id = hashlib.sha256(db_id.encode()).hexdigest()[:32]
-            self.cache = MediaCache(self.config.cache_root / db_id)
+            try:
+                self.cache = MediaCache(self.config.cache_root / _cache_key(meta))
+            except OSError:
+                self.db_error = ("サムネイル・プレビューの保存場所を使えません．"
+                                 "場所を確認するか，指定し直してください．")
+                return
             self.worker = MediaWorker(
                 self.config.db_path, self.config.video_dir, self.cache)
             self.worker.start()
@@ -141,11 +145,27 @@ class SettingsIn(BaseModel):
     video_dir: str
     db_path: str
     create_db: bool = False
+    # サムネイル・プレビューの保存場所．None は今のまま，空文字は既定の場所に戻す
+    cache_dir: str | None = None
+
+
+def _cache_key(meta: dict[str, str]) -> str:
+    """DBごとのキャッシュのフォルダ名．"""
+    db_id = meta.get("db_id", "")
+    if not re.fullmatch(r"[0-9a-fA-F-]{8,64}", db_id):
+        db_id = hashlib.sha256(db_id.encode()).hexdigest()[:32]
+    return db_id
+
+
+def _inside(child: Path, parent: Path) -> bool:
+    child, parent = child.resolve(), parent.resolve()
+    return child == parent or parent in child.parents
 
 
 class EvaluationIn(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     genre_ids: list[StrictInt] = Field(default_factory=list, max_length=200)
+    name_ids: list[StrictInt] = Field(default_factory=list, max_length=200)
     score: StrictInt | None = Field(default=None, ge=dbm.SCORE_MIN, le=dbm.SCORE_MAX)
     memo: str = Field(default="", max_length=100_000)
 
@@ -158,19 +178,23 @@ class RelinkIn(BaseModel):
     target_video_id: str
 
 
+class OrderIn(BaseModel):
+    ids: list[StrictInt] = Field(max_length=100_000)
+
+
 class RegenerateIn(BaseModel):
     kind: Literal["preview", "all"]
 
 
 class PickIn(BaseModel):
-    kind: Literal["folder", "db_open", "db_new"]
+    kind: Literal["folder", "cache_folder", "db_open", "db_new"]
 
 
 def _unauthorized_page() -> HTMLResponse:
     return HTMLResponse(
-        "<!doctype html><meta charset='utf-8'><title>video_rater</title>"
+        "<!doctype html><meta charset='utf-8'><title>VideoRank</title>"
         "<body style='font-family:sans-serif;margin:3em'>"
-        "<h1>video_rater</h1><p>この画面は，アプリの起動時に開かれるURLからだけ利用できます．"
+        "<h1>VideoRank</h1><p>この画面は，アプリの起動時に開かれるURLからだけ利用できます．"
         "アプリを起動し直してください．</p></body>",
         status_code=401)
 
@@ -198,7 +222,7 @@ class Guard:
             # 合言葉をCookieに移し，URLから消す．
             resp = HTMLResponse(
                 "<!doctype html><meta charset='utf-8'>"
-                "<meta http-equiv='refresh' content='0;url=/'><title>video_rater</title>")
+                "<meta http-equiv='refresh' content='0;url=/'><title>VideoRank</title>")
             resp.set_cookie(self.rt.cookie, self.rt.token, max_age=365 * 86400,
                             httponly=True, samesite="strict", path="/")
             return resp
@@ -250,7 +274,7 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
         rt.close()
 
     # FastAPIのテレメトリ（OpenTelemetry連携）は，環境変数の指定があっても使わない．
-    app = FastAPI(title="video_rater", lifespan=lifespan,
+    app = FastAPI(title="VideoRank", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None,
                   telemetry={"tracing": False, "metrics": False, "logs": False,
                              "operation_spans": False, "auto_configure": False})
@@ -272,8 +296,9 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
         present = d["file_status"] == "present"
         d["size_bytes"] = source[0]
         d["has_memo"] = bool(d["has_memo"])
-        genre_list = d.pop("genre_list")
-        d["genre_ids"] = sorted(int(g) for g in genre_list.split(",")) if genre_list else []
+        for column, out in (("genre_list", "genre_ids"), ("name_list", "name_ids")):
+            text = d.pop(column)
+            d[out] = sorted(int(g) for g in text.split(",")) if text else []
         d["poster"] = present and rt.cache.status("poster", d["video_id"], source) == "ok"
         d["preview"] = present and rt.cache.status("preview", d["video_id"], source) == "ok"
         d["media_key"] = f"{source[0]}-{source[1]}"
@@ -285,6 +310,8 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
         " v.created_at, e.score, (e.memo <> '') AS has_memo,"
         " (SELECT group_concat(g.genre_id) FROM video_genres g"
         "  WHERE g.video_id = v.video_id) AS genre_list,"
+        " (SELECT group_concat(n.name_id) FROM video_names n"
+        "  WHERE n.video_id = v.video_id) AS name_list,"
         " e.updated_at AS evaluated_at"
         " FROM videos v JOIN evaluations e USING (video_id)")
 
@@ -298,6 +325,8 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
             "db_error": rt.db_error,
             "video_dir": rt.config.video_dir,
             "db_path": rt.config.db_path,
+            "cache_dir": str(rt.config.cache_root),
+            "cache_dir_is_default": rt.config.cache_dir is None,
             "folder_available": rt.folder_available(),
             "schema_version": dbm.SCHEMA_VERSION,
             "score_min": dbm.SCORE_MIN,
@@ -329,20 +358,61 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
         if db_path.is_dir():
             raise HTTPException(
                 400, "DBにはフォルダではなくファイルを指定してください（例：ratings.sqlite3）．")
+        # サムネイル・プレビューの保存場所
+        cache_dir = rt.config.cache_dir
+        if body.cache_dir is not None:
+            text = body.cache_dir.strip()
+            chosen = Path(text).expanduser() if text else None
+            if chosen is not None and chosen.resolve() == rt.config.default_cache_root.resolve():
+                chosen = None
+            if chosen is not None:
+                if not chosen.is_absolute():
+                    raise HTTPException(400, "場所は「/」から始まる絶対パスで指定してください．")
+                if _inside(chosen, video_dir):
+                    raise HTTPException(
+                        400, "サムネイル・プレビューの保存場所は，動画フォルダの外にしてください．")
+                if chosen.exists() and not chosen.is_dir():
+                    raise HTTPException(
+                        400, "サムネイル・プレビューの保存場所には，フォルダを指定してください．")
+                if not chosen.exists() and not chosen.parent.is_dir():
+                    raise HTTPException(
+                        400, "サムネイル・プレビューの保存場所の，親フォルダが見つかりません．")
+            cache_dir = str(chosen) if chosen is not None else None
         if rt.scan["running"]:
             raise HTTPException(409, "走査中です．終わってから変更してください．")
         try:
             if db_path.exists():
-                dbm.prepare_db(db_path)
+                meta = dbm.prepare_db(db_path)
             elif body.create_db:
                 dbm.create_db(db_path)
+                meta = dbm.inspect_db(db_path)
             else:
                 raise HTTPException(
                     400, "その場所にDBがありません．新しく作る場合は「新規作成」を選んでください．")
         except dbm.DbError as exc:
             raise HTTPException(409, str(exc)) from exc
+        old_root = rt.config.cache_root
+        new_root = Path(cache_dir) if cache_dir else rt.config.default_cache_root
+        if cache_dir:
+            try:
+                new_root.mkdir(exist_ok=True)
+                probe = new_root / f".write-test-{os.getpid()}"
+                probe.write_bytes(b"")
+                probe.unlink()
+            except OSError as exc:
+                raise HTTPException(
+                    400, "サムネイル・プレビューの保存場所に書き込めません．") from exc
         rt.close()
-        rt.config.save(str(video_dir), str(db_path))
+        if old_root.resolve() != new_root.resolve():
+            # 作成済みのサムネイルとプレビューを新しい場所へ移す．できなければ作り直しになるだけ．
+            key = _cache_key(meta)
+            src, dest = old_root / key, new_root / key
+            if src.is_dir() and not dest.exists():
+                try:
+                    shutil.move(str(src), str(dest))
+                except OSError:
+                    pass
+        rt.config.save(str(video_dir), str(db_path), cache_dir)
         rt.scan.update(result=None, error=None, finished_at=None, done=0, total=0)
         rt.open()
         rt.start_scan()
@@ -355,6 +425,8 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
             raise HTTPException(501, "この環境では選択画面を使えません．パスを入力してください．")
         script = {
             "folder": 'POSIX path of (choose folder with prompt "動画フォルダを選択")',
+            "cache_folder": 'POSIX path of (choose folder with prompt'
+                            ' "サムネイル・プレビューを保存するフォルダを選択")',
             "db_open": 'POSIX path of (choose file with prompt "管理DBを選択")',
             "db_new": 'POSIX path of (choose file name with prompt "新しい管理DBの保存先"'
                       ' default name "ratings.sqlite3")',
@@ -404,57 +476,81 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
         rt.worker.wake()
         return {"removed": removed}
 
-    # ---- ジャンル ---------------------------------------------------
+    # ---- ジャンルと名前（どちらも，動画に複数付けられる選択式の分類） ----
 
-    @app.get("/api/genres")
-    def get_genres():
-        with database() as conn:
+    def register_labels(kind: str, table: str, key: str, link: str, word: str) -> None:
+        def listing(conn: sqlite3.Connection) -> list[dict]:
             return [dict(r) for r in conn.execute(
-                "SELECT g.genre_id, g.name, COUNT(e.video_id) AS video_count"
-                " FROM genres g LEFT JOIN video_genres e USING (genre_id)"
-                " GROUP BY g.genre_id ORDER BY g.name COLLATE NOCASE")]
+                f"SELECT t.{key}, t.name, COUNT(l.video_id) AS video_count"
+                f" FROM {table} t LEFT JOIN {link} l USING ({key})"
+                f" GROUP BY t.{key} ORDER BY t.position, t.{key}")]
 
-    def _genre_name(body: GenreIn) -> str:
-        name = body.name.strip()
-        if not name:
-            raise HTTPException(400, "ジャンル名を入力してください．")
-        return name
+        def clean(body: GenreIn) -> str:
+            name = body.name.strip()
+            if not name:
+                raise HTTPException(400, f"{word}を入力してください．")
+            return name
 
-    @app.post("/api/genres")
-    def post_genre(body: GenreIn):
-        name = _genre_name(body)
-        with database() as conn:
-            try:
+        @app.get(f"/api/{kind}", name=f"list_{kind}")
+        def get_labels():
+            with database() as conn:
+                return listing(conn)
+
+        @app.post(f"/api/{kind}", name=f"add_{kind}")
+        def post_label(body: GenreIn):
+            name = clean(body)
+            with database() as conn:
+                try:
+                    with conn:
+                        cur = conn.execute(  # 新しいものは末尾に置く
+                            f"INSERT INTO {table} (name, position) VALUES"
+                            f" (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM {table}))",
+                            (name,))
+                except sqlite3.IntegrityError as exc:
+                    raise HTTPException(409, f"同じ{word}が既にあります．") from exc
+                return {key: cur.lastrowid, "name": name, "video_count": 0}
+
+        @app.put(f"/api/{kind}/order", name=f"order_{kind}")
+        def put_order(body: OrderIn):
+            """表示順を，渡された並びにする．全件を過不足なく渡すこと．"""
+            with database() as conn:
                 with conn:
-                    cur = conn.execute("INSERT INTO genres (name) VALUES (?)", (name,))
-            except sqlite3.IntegrityError as exc:
-                raise HTTPException(409, "同じ名前のジャンルが既にあります．") from exc
-            return {"genre_id": cur.lastrowid, "name": name, "video_count": 0}
+                    current = {r[0] for r in conn.execute(f"SELECT {key} FROM {table}")}
+                    if len(set(body.ids)) != len(body.ids) or set(body.ids) != current:
+                        raise HTTPException(
+                            409, "一覧が変わっています．画面を更新してからやり直してください．")
+                    conn.executemany(
+                        f"UPDATE {table} SET position=? WHERE {key}=?",
+                        [(i + 1, g) for i, g in enumerate(body.ids)])
+                return listing(conn)
 
-    @app.put("/api/genres/{genre_id}")
-    def put_genre(genre_id: int, body: GenreIn):
-        name = _genre_name(body)
-        with database() as conn:
-            try:
-                with conn:
-                    cur = conn.execute(
-                        "UPDATE genres SET name=? WHERE genre_id=?", (name, genre_id))
-            except sqlite3.IntegrityError as exc:
-                raise HTTPException(409, "同じ名前のジャンルが既にあります．") from exc
-            if cur.rowcount == 0:
-                raise HTTPException(404, "ジャンルが見つかりません．")
-        return {"genre_id": genre_id, "name": name}
+        @app.put(f"/api/{kind}/{{label_id}}", name=f"rename_{kind}")
+        def put_label(label_id: int, body: GenreIn):
+            name = clean(body)
+            with database() as conn:
+                try:
+                    with conn:
+                        cur = conn.execute(
+                            f"UPDATE {table} SET name=? WHERE {key}=?", (name, label_id))
+                except sqlite3.IntegrityError as exc:
+                    raise HTTPException(409, f"同じ{word}が既にあります．") from exc
+                if cur.rowcount == 0:
+                    raise HTTPException(404, f"{word}が見つかりません．")
+            return {key: label_id, "name": name}
 
-    @app.delete("/api/genres/{genre_id}")
-    def delete_genre(genre_id: int):
-        with database() as conn:
-            try:
-                with conn:
-                    conn.execute("DELETE FROM genres WHERE genre_id=?", (genre_id,))
-            except sqlite3.IntegrityError as exc:
-                raise HTTPException(
-                    409, "このジャンルを使っている動画があるため削除できません．") from exc
-        return {"deleted": True}
+        @app.delete(f"/api/{kind}/{{label_id}}", name=f"delete_{kind}")
+        def delete_label(label_id: int):
+            with database() as conn:
+                try:
+                    with conn:
+                        conn.execute(f"DELETE FROM {table} WHERE {key}=?", (label_id,))
+                except sqlite3.IntegrityError as exc:
+                    raise HTTPException(
+                        409, "使っている動画があるため削除できません．") from exc
+            return {"deleted": True}
+
+    register_labels("genres", "genres", "genre_id", "video_genres", "ジャンル名")
+    register_labels("names", "names", "name_id", "video_names", "名前")
 
     # ---- 動画と評価 -------------------------------------------------
 
@@ -464,6 +560,7 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
         rated: Literal["all", "rated", "unrated"] = "all",
         status: Literal["present", "missing", "all"] = "present",
         genre: str = "",
+        name: str = "",
         score_min: int | None = Query(default=None, ge=0, le=100),
         score_max: int | None = Query(default=None, ge=0, le=100),
         sort: Literal["title", "score", "created", "duration", "evaluated"] = "title",
@@ -473,8 +570,10 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
         for term in q.split():
             where.append(
                 "(v.title LIKE ? ESCAPE '\\' OR v.relative_path LIKE ? ESCAPE '\\'"
-                " OR e.memo LIKE ? ESCAPE '\\')")
-            args += [_like(term)] * 3
+                " OR e.memo LIKE ? ESCAPE '\\'"
+                " OR EXISTS (SELECT 1 FROM video_names vn JOIN names n USING (name_id)"
+                "  WHERE vn.video_id = v.video_id AND n.name LIKE ? ESCAPE '\\'))")
+            args += [_like(term)] * 4
         if rated == "rated":
             where.append("e.score IS NOT NULL")
         elif rated == "unrated":
@@ -483,15 +582,17 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
             where.append("v.file_status = 'present'")
         elif status == "missing":
             where.append("v.file_status <> 'present'")
-        if genre == "none":
-            where.append("NOT EXISTS (SELECT 1 FROM video_genres g"
-                         " WHERE g.video_id = v.video_id)")
-        elif genre:
-            if not genre.isdigit():
-                raise HTTPException(400, "ジャンルの指定が正しくありません．")
-            where.append("EXISTS (SELECT 1 FROM video_genres g"
-                         " WHERE g.video_id = v.video_id AND g.genre_id = ?)")
-            args.append(int(genre))
+        for value, link, key, word in ((genre, "video_genres", "genre_id", "ジャンル"),
+                                       (name, "video_names", "name_id", "名前")):
+            if value == "none":
+                where.append(f"NOT EXISTS (SELECT 1 FROM {link} l"
+                             " WHERE l.video_id = v.video_id)")
+            elif value:
+                if not value.isdigit():
+                    raise HTTPException(400, f"{word}の指定が正しくありません．")
+                where.append(f"EXISTS (SELECT 1 FROM {link} l"
+                             f" WHERE l.video_id = v.video_id AND l.{key} = ?)")
+                args.append(int(value))
         if score_min is not None:
             where.append("e.score >= ?")
             args.append(score_min)
@@ -537,6 +638,10 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
                     conn.executemany(
                         "INSERT INTO video_genres (video_id, genre_id) VALUES (?, ?)",
                         [(video_id, g) for g in sorted(set(body.genre_ids))])
+                    conn.execute("DELETE FROM video_names WHERE video_id=?", (video_id,))
+                    conn.executemany(
+                        "INSERT INTO video_names (video_id, name_id) VALUES (?, ?)",
+                        [(video_id, n) for n in sorted(set(body.name_ids))])
                     if body.title is not None:
                         title = body.title.strip()
                         if not title:
@@ -545,7 +650,7 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
                             "UPDATE videos SET title=?, updated_at=? WHERE video_id=?",
                             (title, now, video_id))
             except sqlite3.IntegrityError as exc:
-                raise HTTPException(400, "保存できない値です（ジャンルまたは得点）．") from exc
+                raise HTTPException(400, "保存できない値です（ジャンル，名前，または得点）．") from exc
             return _detail(conn, video_id)
 
     @app.get("/api/videos/{video_id}/relink-candidates")

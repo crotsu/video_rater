@@ -32,7 +32,7 @@ def test_create_and_inspect(tmp_path):
     path = tmp_path / "r.sqlite3"
     dbm.create_db(path)
     meta = dbm.inspect_db(path)
-    assert meta["schema_version"] == "2"
+    assert meta["schema_version"] == "3"
     assert (meta["score_min"], meta["score_max"]) == ("0", "100")
     with pytest.raises(dbm.DbError):
         dbm.create_db(path)  # 既存のDBを上書きしない
@@ -142,10 +142,10 @@ def test_f13_backup_is_standalone(client):
                     (video["video_id"],)).fetchone()
     c.close()
     assert row == (70, "バックアップ前")
-    assert dbm.inspect_db(snapshot)["schema_version"] == "2"
+    assert dbm.inspect_db(snapshot)["schema_version"] == "3"
 
 
-# ---- 版1から版2への移行（ジャンルを複数付けられるようにした） ----
+# ---- 古い版からの移行（版2：ジャンルを複数付けられる．版3：ジャンルの表示順） ----
 
 V1_DDL = Path(dbm.__file__).parent / "schema" / "v1.sql"
 
@@ -157,7 +157,7 @@ def make_v1_db(path: Path, videos: list[tuple[str, str]]) -> None:
     c.executemany("INSERT INTO meta VALUES (?, ?)", [
         ("schema_version", "1"), ("db_id", "11111111-2222-3333-4444-555555555555"),
         ("score_min", "0"), ("score_max", "100"),
-        ("created_at", "2026-12-05T00:00:00Z"), ("created_by", "video_rater")])
+        ("created_at", "2026-12-05T00:00:00Z"), ("created_by", "VideoRank")])
     c.execute("INSERT INTO genres (genre_id, name) VALUES (1, '映画'), (2, '音楽')")
     for video_id, name in videos:
         c.execute("INSERT INTO videos VALUES (?,?,?,1.0,2,2,10,1,'h','present','t','t')",
@@ -166,7 +166,7 @@ def make_v1_db(path: Path, videos: list[tuple[str, str]]) -> None:
     c.close()
 
 
-def test_migration_v1_to_v2_keeps_everything(tmp_path):
+def test_migration_from_v1_keeps_everything(tmp_path):
     path = tmp_path / "old.sqlite3"
     make_v1_db(path, [("a", "a.mp4"), ("b", "b.mp4"), ("c", "c.mp4"), ("d", "d.mp4")])
     c = sqlite3.connect(path)
@@ -180,7 +180,7 @@ def test_migration_v1_to_v2_keeps_everything(tmp_path):
     original = sha(path)
 
     meta = dbm.prepare_db(path)
-    assert meta["schema_version"] == "2"
+    assert meta["schema_version"] == "3"
     assert meta["db_id"] == "11111111-2222-3333-4444-555555555555"  # キャッシュを引き継げる
 
     c = dbm.connect(path)
@@ -205,7 +205,7 @@ def test_migration_v1_to_v2_keeps_everything(tmp_path):
     c.close()
 
     # 移行前の状態が backups に残る
-    saved = list((tmp_path / "backups").glob("old-before-v2-*.sqlite3"))
+    saved = list((tmp_path / "backups").glob("old-before-v3-*.sqlite3"))
     assert len(saved) == 1
     c = sqlite3.connect(saved[0])
     assert c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "1"
@@ -304,4 +304,69 @@ def test_app_opens_v1_db_and_migrates_it(tmp_path, make_client, library):
     video = again.http.get(f"/api/videos/{ids['四色']}").json()
     assert (video["score"], video["memo"], video["genre_ids"]) == (90, "版1で付けた評価", [7])
     assert again.scan()["counts"]["total"] == 5
-    assert len(list((tmp_path / "backups").glob("r-before-v2-*.sqlite3"))) == 1
+    assert len(list((tmp_path / "backups").glob("r-before-v3-*.sqlite3"))) == 1
+
+
+def test_migration_v2_to_v3_keeps_genres_in_name_order(tmp_path):
+    path = tmp_path / "v2.sqlite3"
+    c = sqlite3.connect(path)
+    c.executescript((Path(dbm.__file__).parent / "schema" / "v2.sql").read_text("utf-8"))
+    c.executemany("INSERT INTO meta VALUES (?, ?)", [
+        ("schema_version", "2"), ("db_id", "11111111-2222-3333-4444-555555555555"),
+        ("score_min", "0"), ("score_max", "100"),
+        ("created_at", "2026-12-05T00:00:00Z"), ("created_by", "VideoRank")])
+    c.execute("INSERT INTO genres (genre_id, name) VALUES (1, '旅行'), (2, 'b'), (3, 'A'), (4, 'あ')")
+    c.execute("INSERT INTO videos VALUES ('a','a.mp4','a',1.0,2,2,10,1,'h','present','t','t')")
+    c.execute("INSERT INTO evaluations VALUES ('a', 85, 'メモ', 't')")
+    c.execute("INSERT INTO video_genres VALUES ('a', 1), ('a', 3)")
+    c.commit()
+    name_order = [r[0] for r in c.execute("SELECT genre_id FROM genres ORDER BY name COLLATE NOCASE")]
+    c.close()
+
+    assert dbm.prepare_db(path)["schema_version"] == "3"
+    c = dbm.connect(path)
+    rows = c.execute("SELECT genre_id, position FROM genres ORDER BY position").fetchall()
+    assert [r[0] for r in rows] == name_order          # これまでの表示順のまま
+    assert [r[1] for r in rows] == [1, 2, 3, 4]
+    assert c.execute("SELECT score, memo FROM evaluations").fetchall()[0][:] == (85, "メモ")
+    assert [tuple(r) for r in c.execute("SELECT * FROM video_genres ORDER BY genre_id")] == [
+        ("a", 1), ("a", 3)]
+    # 「名前」の表が増える（中身は空）．制約も働く
+    assert c.execute("SELECT COUNT(*) FROM names").fetchone()[0] == 0
+    c.execute("INSERT INTO names (name_id, name, position) VALUES (1, '山田', 1)")
+    c.execute("INSERT INTO video_names VALUES ('a', 1)")
+    with pytest.raises(sqlite3.IntegrityError):
+        c.execute("DELETE FROM names WHERE name_id = 1")
+    with pytest.raises(sqlite3.IntegrityError):
+        c.execute("INSERT INTO video_names VALUES ('a', 2)")
+    c.rollback()
+    c.close()
+    saved = list((tmp_path / "backups").glob("v2-before-v3-*.sqlite3"))
+    assert len(saved) == 1
+    c = sqlite3.connect(saved[0])
+    assert c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "2"
+    c.close()
+
+
+def test_old_config_folder_is_adopted_after_rename(tmp_path):
+    """改称前の設定フォルダ（video_rater）を，新しい名前で引き継ぐ．"""
+    from app.config import ConfigStore, adopt_old_dir
+
+    old, new = tmp_path / "video_rater", tmp_path / "VideoRank"
+    store = ConfigStore(old)
+    store.save("/videos", "/db.sqlite3")
+    token = store.token()
+    (old / "cache" / "x").mkdir(parents=True)
+    (old / "cache" / "x" / "a.jpg").write_bytes(b"jpg")
+
+    adopt_old_dir(new, old)
+    assert not old.exists()
+    moved = ConfigStore(new)
+    assert (moved.video_dir, moved.db_path, moved.token()) == ("/videos", "/db.sqlite3", token)
+    assert (moved.cache_root / "x" / "a.jpg").read_bytes() == b"jpg"
+
+    # 新しい名前のフォルダが既にあれば，古い方には触らない
+    old.mkdir()
+    (old / "config.json").write_text("{}")
+    adopt_old_dir(new, old)
+    assert old.is_dir() and ConfigStore(new).video_dir == "/videos"

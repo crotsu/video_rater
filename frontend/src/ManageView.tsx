@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { api, formatBytes, formatDuration, statusLabel } from "./api";
-import type { AppState, Candidate, Filters, Genre, VideoItem } from "./api";
+import type { AppState, Candidate, Filters, Genre, Label, VideoItem } from "./api";
+import { LabelEditor } from "./Labels";
 import type { Ask } from "./App";
 
 interface Props {
   state: AppState;
   genres: Genre[];
+  names: Label[];
   refreshKey: string;
   ask: Ask;
   onStateChanged: (state?: AppState) => void;
@@ -13,21 +15,23 @@ interface Props {
   onDataChanged: () => void;
 }
 
-const LOST: Filters = { q: "", rated: "all", status: "missing", genre: "", sort: "title", order: "asc" };
+const LOST: Filters = { q: "", rated: "all", status: "missing", genre: "", name: "", sort: "title", order: "asc" };
 
 function SettingsForm({ state, onStateChanged }: Pick<Props, "state" | "onStateChanged">) {
   const [videoDir, setVideoDir] = useState(state.video_dir ?? "");
   const [dbPath, setDbPath] = useState(state.db_path ?? "");
   const [create, setCreate] = useState(!state.configured);
+  const [cacheDir, setCacheDir] = useState(state.cache_dir_is_default ? "" : state.cache_dir); // 空は既定の場所
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const pick = async (kind: "folder" | "db_open" | "db_new") => {
+  const pick = async (kind: "folder" | "cache_folder" | "db_open" | "db_new") => {
     setError(null);
     try {
       const { path } = await api.pick(kind);
       if (!path) return;
       if (kind === "folder") setVideoDir(path);
+      else if (kind === "cache_folder") setCacheDir(path);
       else {
         setDbPath(path);
         setCreate(kind === "db_new");
@@ -41,7 +45,7 @@ function SettingsForm({ state, onStateChanged }: Pick<Props, "state" | "onStateC
     setBusy(true);
     setError(null);
     try {
-      onStateChanged(await api.applySettings(videoDir, dbPath, create));
+      onStateChanged(await api.applySettings(videoDir, dbPath, create, cacheDir));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -49,10 +53,11 @@ function SettingsForm({ state, onStateChanged }: Pick<Props, "state" | "onStateC
     }
   };
 
-  const changed = videoDir !== (state.video_dir ?? "") || dbPath !== (state.db_path ?? "");
+  const changed = videoDir !== (state.video_dir ?? "") || dbPath !== (state.db_path ?? "") ||
+    cacheDir.trim() !== (state.cache_dir_is_default ? "" : state.cache_dir);
   return (
     <section className="panel">
-      <h2>動画フォルダとDB</h2>
+      <h2>動画フォルダ・DB・保存場所</h2>
       {!state.configured && (
         <p>はじめに，動画を入れているフォルダ（1つ）と，評価を保存するDBファイルの場所を指定します．
           どちらもこのPCの中の場所を，「/」から始まるパスで指定してください．</p>
@@ -82,6 +87,16 @@ function SettingsForm({ state, onStateChanged }: Pick<Props, "state" | "onStateC
           onChange={(e) => setCreate(e.target.checked)} />
         この場所にDBがなければ新しく作る（初めて使うときだけ）
       </label>
+      <label>サムネイル・プレビューの保存場所（フォルダ．空欄なら既定の場所）
+        <div className="row">
+          <input type="text" value={cacheDir} spellCheck={false} data-testid="cache-dir"
+            placeholder={state.cache_dir_is_default ? `既定：${state.cache_dir}` : "/Users/…/VideoRank_cache"}
+            onChange={(e) => setCacheDir(e.target.value)} />
+          {state.can_pick && <button type="button" onClick={() => void pick("cache_folder")}>選択…</button>}
+          <button type="button" className="ghost" disabled={cacheDir === ""}
+            onClick={() => setCacheDir("")}>既定に戻す</button>
+        </div>
+      </label>
       {error && <div className="banner error" data-testid="settings-error">{error}</div>}
       <div className="actions left">
         <button type="button" className="primary" data-testid="apply-settings"
@@ -92,6 +107,7 @@ function SettingsForm({ state, onStateChanged }: Pick<Props, "state" | "onStateC
       </div>
       <p className="muted small">
         動画は読むだけで，移動・改名・削除はしません．サムネイルとプレビューは動画フォルダの外に作り，いつでも作り直せます．
+        保存場所を変えると，作成済みのサムネイルとプレビューは新しい場所へ移します．
       </p>
     </section>
   );
@@ -156,8 +172,6 @@ export function ManageView(props: Props) {
   const [lost, setLost] = useState<VideoItem[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
-  const [genreName, setGenreName] = useState("");
-  const [editing, setEditing] = useState<{ id: number; name: string } | null>(null);
 
   const missingCount = state.counts?.missing ?? 0;
   useEffect(() => {
@@ -287,49 +301,10 @@ export function ManageView(props: Props) {
             </p>
           </section>
 
-          <section className="panel">
-            <h2>ジャンル</h2>
-            <ul className="genre-list">
-              {genres.map((g) => (
-                <li key={g.genre_id}>
-                  {editing?.id === g.genre_id ? (
-                    <>
-                      <input type="text" value={editing.name} autoFocus
-                        onChange={(e) => setEditing({ id: g.genre_id, name: e.target.value })} />
-                      <button type="button" onClick={() => void run(async () => {
-                        await api.renameGenre(g.genre_id, editing.name);
-                        setEditing(null);
-                        await props.onGenresChanged();
-                      })}>保存</button>
-                      <button type="button" className="ghost" onClick={() => setEditing(null)}>やめる</button>
-                    </>
-                  ) : (
-                    <>
-                      <span className="name">{g.name}</span>
-                      <span className="muted">{g.video_count} 本</span>
-                      <button type="button" className="ghost"
-                        onClick={() => setEditing({ id: g.genre_id, name: g.name })}>名前を変える</button>
-                      <button type="button" className="ghost" disabled={g.video_count > 0}
-                        title={g.video_count > 0 ? "使っている動画があるので削除できません" : ""}
-                        onClick={() => void run(async () => {
-                          await api.deleteGenre(g.genre_id);
-                          await props.onGenresChanged();
-                        })}>削除</button>
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
-            <div className="row">
-              <input type="text" value={genreName} placeholder="新しいジャンル名"
-                onChange={(e) => setGenreName(e.target.value)} />
-              <button type="button" disabled={!genreName.trim()} onClick={() => void run(async () => {
-                await api.addGenre(genreName);
-                setGenreName("");
-                await props.onGenresChanged();
-              })}>追加</button>
-            </div>
-          </section>
+          <LabelEditor title="名前" testid="name" labels={props.names} api={api.names}
+            run={run} onChanged={props.onGenresChanged} />
+          <LabelEditor title="ジャンル" testid="genre" labels={genres} api={api.genres}
+            run={run} onChanged={props.onGenresChanged} />
         </>
       )}
     </div>

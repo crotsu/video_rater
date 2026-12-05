@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { api, formatDuration, statusLabel } from "./api";
-import type { Filters, Genre, VideoItem } from "./api";
+import type { Filters, Genre, Label, VideoItem } from "./api";
 
 const PAD = 16;
 const GAP = 14;
@@ -12,12 +12,13 @@ const PREVIEW_SECTIONS = 10; // 原本を等分する数
 const PREVIEW_LENGTH = 2; // 各場面の長さ（秒）
 
 const DEFAULT_FILTERS: Filters = {
-  q: "", rated: "all", status: "present", genre: "", sort: "title", order: "asc",
+  q: "", rated: "all", status: "present", genre: "", name: "", sort: "title", order: "asc",
 };
 
 interface Props {
   active: boolean;
   genres: Genre[];
+  names: Label[];
   refreshKey: string;
   onOpen: (id: string, ids: string[]) => void;
 }
@@ -68,6 +69,7 @@ function Preview({ src, duration }: { src: string; duration: number | null }) {
 interface CardProps {
   item: VideoItem;
   genreName: string;
+  personName: string;
   style: CSSProperties;
   previewing: boolean;
   onHover: (id: string) => void;
@@ -76,7 +78,7 @@ interface CardProps {
 }
 
 const Card = memo(function Card(props: CardProps) {
-  const { item, genreName, style, previewing, onHover, onLeave, onOpen } = props;
+  const { item, genreName, personName, style, previewing, onHover, onLeave, onOpen } = props;
   const lost = item.file_status !== "present";
   return (
     <button
@@ -116,6 +118,7 @@ const Card = memo(function Card(props: CardProps) {
           ) : (
             <span className="score">{item.score}点</span>
           )}
+          {personName && <span className="genre person" title={personName}>{personName}</span>}
           {genreName && <span className="genre" title={genreName}>{genreName}</span>}
           {item.has_memo && <span className="memo-mark" title="メモあり">メモ</span>}
           {lost && <span className="lost-mark">{statusLabel(item.file_status)}</span>}
@@ -125,7 +128,7 @@ const Card = memo(function Card(props: CardProps) {
   );
 });
 
-export function ListView({ active, genres, refreshKey, onOpen }: Props) {
+export function ListView({ active, genres, names, refreshKey, onOpen }: Props) {
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<VideoItem[] | null>(null);
@@ -212,8 +215,6 @@ export function ListView({ active, genres, refreshKey, onOpen }: Props) {
     };
   }, [cancelPreview]);
 
-  const genreNames = useMemo(
-    () => new Map(genres.map((g) => [g.genre_id, g.name])), [genres]);
   const ids = useMemo(() => (items ?? []).map((v) => v.video_id), [items]);
   const open = useCallback((id: string) => onOpen(id, ids), [onOpen, ids]);
 
@@ -238,7 +239,8 @@ export function ListView({ active, genres, refreshKey, onOpen }: Props) {
           <Card
             key={item.video_id}
             item={item}
-            genreName={item.genre_ids.map((g) => genreNames.get(g) ?? "").filter(Boolean).join("・")}
+            genreName={genres.filter((g) => item.genre_ids.includes(g.id)).map((g) => g.name).join("・")}
+            personName={names.filter((n) => item.name_ids.includes(n.id)).map((n) => n.name).join("・")}
             style={{
               width: cardWidth,
               height: cardHeight,
@@ -256,7 +258,7 @@ export function ListView({ active, genres, refreshKey, onOpen }: Props) {
 
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) =>
     setFilters((f) => ({ ...f, [key]: value }));
-  const filtered = filters.q !== "" || filters.rated !== "all" || filters.genre !== "" ||
+  const filtered = filters.q !== "" || filters.rated !== "all" || filters.genre !== "" || filters.name !== "" ||
     filters.status !== "present";
 
   return (
@@ -265,7 +267,7 @@ export function ListView({ active, genres, refreshKey, onOpen }: Props) {
         <input
           type="search"
           className="search"
-          placeholder="タイトル・ファイル名・メモを検索"
+          placeholder="タイトル・ファイル名・名前・メモを検索"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           data-testid="search"
@@ -280,7 +282,14 @@ export function ListView({ active, genres, refreshKey, onOpen }: Props) {
           <option value="">ジャンル：すべて</option>
           <option value="none">ジャンルなし</option>
           {genres.map((g) => (
-            <option key={g.genre_id} value={String(g.genre_id)}>{g.name}</option>
+            <option key={g.id} value={String(g.id)}>{g.name}</option>
+          ))}
+        </select>
+        <select value={filters.name} data-testid="filter-name" onChange={(e) => set("name", e.target.value)}>
+          <option value="">名前：すべて</option>
+          <option value="none">名前なし</option>
+          {names.map((n) => (
+            <option key={n.id} value={String(n.id)}>{n.name}</option>
           ))}
         </select>
         <select value={filters.status}

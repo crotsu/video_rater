@@ -96,6 +96,24 @@ def test_genres(client):
     assert client.http.delete(f"/api/genres/{b['genre_id']}").status_code == 200
     listed = client.http.get("/api/genres").json()
     assert listed == [{"genre_id": a["genre_id"], "name": "洋画", "video_count": 1}]
+
+    # 並べ替え：新しいジャンルは末尾に付き，指定した順に並ぶ
+    ids = [a["genre_id"]] + [
+        client.http.post("/api/genres", json={"name": n}).json()["genre_id"] for n in ("あ", "Z", "い")]
+    order = lambda: [g["genre_id"] for g in client.http.get("/api/genres").json()]  # noqa: E731
+    assert order() == ids
+    wanted = [ids[2], ids[0], ids[3], ids[1]]
+    r = client.http.put("/api/genres/order", json={"ids": wanted})
+    assert r.status_code == 200 and [g["genre_id"] for g in r.json()] == wanted
+    assert order() == wanted
+    last = client.http.post("/api/genres", json={"name": "末尾"}).json()["genre_id"]
+    assert order() == wanted + [last]
+    # 過不足や重複のある並びは受け付けず，順は変わらない
+    for bad in (wanted, wanted + [last, last], wanted + [last, 99999], []):
+        assert client.http.put("/api/genres/order", json={"ids": bad}).status_code == 409
+    assert order() == wanted + [last]
+    for g in ids[1:] + [last]:
+        assert client.http.delete(f"/api/genres/{g}").status_code == 200
     assert [v["video_id"] for v in client.videos(genre=str(a["genre_id"]))] == [
         video["video_id"]]
     assert len(client.videos(genre="none")) == 4
@@ -154,17 +172,22 @@ def test_a03_handover_with_folder_and_db_only(make_client, library, tmp_path):
     client.setup(library, tmp_path / "r.sqlite3")
     genre = client.http.post("/api/genres", json={"name": "テスト用"}).json()
     extra = client.http.post("/api/genres", json={"name": "二つ目"}).json()
+    person = client.http.post("/api/names", json={"name": "山田 太郎"}).json()
+    second = client.http.post("/api/names", json={"name": "Alice"}).json()
+    people = {person["name_id"]: "山田 太郎", second["name_id"]: "Alice"}
     for i, v in enumerate(client.videos()):
         if i:  # 1本は未採点のまま
             put(client, v["video_id"], score=i * 20, memo=f"評価{i}\n改行つき",
-                genre_ids=[genre["genre_id"], extra["genre_id"]][: i % 3])
+                genre_ids=[genre["genre_id"], extra["genre_id"]][: i % 3],
+                name_ids=[person["name_id"], second["name_id"]][: (i + 1) % 3])
     genres = {g["genre_id"]: g["name"] for g in client.http.get("/api/genres").json()}
     expected = []
     for v in client.videos(status="all"):
         d = client.http.get(f"/api/videos/{v['video_id']}").json()
         expected.append({"video_id": d["video_id"], "relative_path": d["relative_path"],
                          "score": d["score"], "memo": d["memo"],
-                         "genres": sorted(genres[g] for g in d["genre_ids"])})
+                         "genres": sorted(genres[g] for g in d["genre_ids"]),
+                         "names": sorted(people[n] for n in d["name_ids"])})
     snapshot = Path(client.http.post("/api/backup").json()["path"])
     client.close()  # 旧アプリは動かさない
 
@@ -184,7 +207,7 @@ def test_a03_handover_with_folder_and_db_only(make_client, library, tmp_path):
         capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     report = json.loads(result.stdout)
-    assert report == {"ok": True, "problems": [], "schema_version": "2", "videos": 5,
+    assert report == {"ok": True, "problems": [], "schema_version": "3", "videos": 5,
                       "located": 5, "matched": True, "played": True, "edited": True}
 
     # 検証プログラムが編集したDBを，このアプリでも引き続き開いて採点できる
@@ -195,3 +218,57 @@ def test_a03_handover_with_folder_and_db_only(make_client, library, tmp_path):
     assert len(edited) == 1
     detail = again.http.get(f"/api/videos/{edited[0]['video_id']}").json()
     assert detail["memo"] == "引継ぎ後に編集\n2行目"
+
+
+def test_names_work_like_genres(make_client, library, tmp_path):
+    client = make_client()
+    client.setup(library, tmp_path / "r.sqlite3")
+    a = client.http.post("/api/names", json={"name": "山田 太郎"}).json()
+    b = client.http.post("/api/names", json={"name": "Alice"}).json()
+    assert client.http.post("/api/names", json={"name": "Alice"}).status_code == 409
+    assert client.http.post("/api/names", json={"name": " "}).status_code == 400
+    genre = client.http.post("/api/genres", json={"name": "Alice"}).json()  # ジャンルとは別の一覧
+    one, two, three = client.videos()[:3]
+
+    # 名前だけでも評価として保存できる．複数付けられる．ジャンルとは独立
+    assert put(client, one["video_id"], name_ids=[a["name_id"], b["name_id"]], memo="").status_code == 200
+    assert put(client, two["video_id"], name_ids=[b["name_id"]],
+               genre_ids=[genre["genre_id"]], score=50, memo="").status_code == 200
+    assert put(client, three["video_id"], name_ids=[9999], memo="").status_code == 400
+    client.close()
+
+    again = make_client()
+    saved = again.http.get(f"/api/videos/{one['video_id']}").json()
+    assert saved["name_ids"] == sorted([a["name_id"], b["name_id"]]) and saved["genre_ids"] == []
+    saved = again.http.get(f"/api/videos/{two['video_id']}").json()
+    assert (saved["name_ids"], saved["genre_ids"], saved["score"]) == (
+        [b["name_id"]], [genre["genre_id"]], 50)
+    assert again.http.get("/api/names").json() == [
+        {"name_id": a["name_id"], "name": "山田 太郎", "video_count": 1},
+        {"name_id": b["name_id"], "name": "Alice", "video_count": 2}]
+
+    # 絞り込みと検索
+    ids = lambda **kw: {v["video_id"] for v in again.videos(**kw)}  # noqa: E731
+    assert ids(name=str(b["name_id"])) == {one["video_id"], two["video_id"]}
+    assert ids(name=str(a["name_id"])) == {one["video_id"]}
+    assert len(ids(name="none")) == 3
+    assert ids(name=str(b["name_id"]), genre=str(genre["genre_id"])) == {two["video_id"]}
+    assert ids(q="山田") == {one["video_id"]}
+    assert ids(q="alice") == {one["video_id"], two["video_id"]}
+    assert again.http.get("/api/videos", params={"name": "x"}).status_code == 400
+
+    # 並べ替え，名前の変更，削除
+    r = again.http.put("/api/names/order", json={"ids": [b["name_id"], a["name_id"]]})
+    assert [n["name"] for n in r.json()] == ["Alice", "山田 太郎"]
+    assert again.http.put(f"/api/names/{a['name_id']}", json={"name": "山田 花子"}).status_code == 200
+    assert ids(q="花子") == {one["video_id"]}
+    assert again.http.delete(f"/api/names/{a['name_id']}").status_code == 409  # 使用中
+    put(again, one["video_id"], name_ids=[b["name_id"]], memo="")
+    assert again.http.delete(f"/api/names/{a['name_id']}").status_code == 200
+
+    # 名前だけが付いた動画も，ファイルが消えたら評価を保持する
+    put(again, one["video_id"], name_ids=[b["name_id"]], genre_ids=[], score=None, memo="")
+    (library / one["relative_path"]).unlink()
+    again.scan()
+    kept = again.http.get(f"/api/videos/{one['video_id']}").json()
+    assert kept["file_status"] == "missing" and kept["name_ids"] == [b["name_id"]]

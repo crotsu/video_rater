@@ -131,8 +131,8 @@ def _sockets(pid: int) -> list[str]:
 def test_a06_listens_on_loopback_only_and_makes_no_outbound_connection(library, tmp_path):
     """実際に起動し，待受がループバックだけで，外向きの接続を持たないことを確かめる．"""
     port = 18765
-    env = dict(os.environ, VIDEO_RATER_CONFIG_DIR=str(tmp_path / "config"),
-               VIDEO_RATER_PORT=str(port), VIDEO_RATER_NO_BROWSER="1")
+    env = dict(os.environ, VIDEORANK_CONFIG_DIR=str(tmp_path / "config"),
+               VIDEORANK_PORT=str(port), VIDEORANK_NO_BROWSER="1")
     proc = subprocess.Popen([sys.executable, "-m", "app"], cwd=ROOT / "backend", env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
@@ -240,8 +240,8 @@ def test_a05_everything_works_with_external_network_denied(library, tmp_path):
 
     port = 18767
     base = f"http://127.0.0.1:{port}"
-    env = dict(os.environ, VIDEO_RATER_CONFIG_DIR=str(tmp_path / "config"),
-               VIDEO_RATER_PORT=str(port), VIDEO_RATER_NO_BROWSER="1")
+    env = dict(os.environ, VIDEORANK_CONFIG_DIR=str(tmp_path / "config"),
+               VIDEORANK_PORT=str(port), VIDEORANK_NO_BROWSER="1")
     db_path = tmp_path / "r.sqlite3"
 
     def launch():
@@ -291,7 +291,7 @@ def test_a05_everything_works_with_external_network_denied(library, tmp_path):
         assert wait_ready(http)["counts"]["total"] == 5
         ui = http.get("/")
         if (ROOT / "frontend" / "dist").is_dir():
-            assert ui.status_code == 200 and "video_rater" in ui.text
+            assert ui.status_code == 200 and "VideoRank" in ui.text
         video = http.get("/api/videos").json()[0]
         vid = video["video_id"]
         assert http.get(f"/media/video/{vid}",

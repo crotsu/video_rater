@@ -14,6 +14,7 @@ export interface VideoItem {
   created_at: string;
   score: number | null;
   genre_ids: number[];
+  name_ids: number[];
   has_memo: boolean;
   evaluated_at: string;
   poster: boolean;
@@ -25,10 +26,20 @@ export interface VideoDetail extends VideoItem {
   memo: string;
 }
 
-export interface Genre {
-  genre_id: number;
+/** ジャンルや名前のように，動画に複数付けられる選択式の分類． */
+export interface Label {
+  id: number;
   name: string;
   video_count: number;
+}
+export type Genre = Label;
+
+export interface LabelApi {
+  list: () => Promise<Label[]>;
+  add: (name: string) => Promise<Label>;
+  rename: (id: number, name: string) => Promise<unknown>;
+  remove: (id: number) => Promise<unknown>;
+  order: (ids: number[]) => Promise<Label[]>;
 }
 
 export interface ScanResult {
@@ -48,6 +59,8 @@ export interface AppState {
   db_error: string | null;
   video_dir: string | null;
   db_path: string | null;
+  cache_dir: string;
+  cache_dir_is_default: boolean;
   folder_available: boolean;
   schema_version: number;
   score_min: number;
@@ -77,6 +90,7 @@ export interface Filters {
   rated: "all" | "rated" | "unrated";
   status: "present" | "missing" | "all";
   genre: string;
+  name: string;
   sort: "title" | "score" | "created" | "duration" | "evaluated";
   order: "asc" | "desc";
 }
@@ -94,6 +108,7 @@ export interface Candidate {
 export interface EvaluationInput {
   title: string;
   genre_ids: number[];
+  name_ids: number[];
   score: number | null;
   memo: string;
 }
@@ -103,7 +118,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   try {
     response = await fetch(url, {
       method,
-      headers: { "Content-Type": "application/json", "X-Requested-With": "video_rater" },
+      headers: { "Content-Type": "application/json", "X-Requested-With": "VideoRank" },
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: "same-origin",
     });
@@ -124,24 +139,38 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   return (await response.json()) as T;
 }
 
+type RawLabel = Record<string, number | string>;
+
+function labelApi(kind: "genres" | "names", key: string): LabelApi {
+  const toLabel = (r: RawLabel): Label => ({
+    id: r[key] as number, name: r.name as string, video_count: (r.video_count as number) ?? 0,
+  });
+  return {
+    list: async () => (await request<RawLabel[]>("GET", `/api/${kind}`)).map(toLabel),
+    add: async (name) => toLabel(await request<RawLabel>("POST", `/api/${kind}`, { name })),
+    rename: (id, name) => request("PUT", `/api/${kind}/${id}`, { name }),
+    remove: (id) => request("DELETE", `/api/${kind}/${id}`),
+    order: async (ids) => (await request<RawLabel[]>("PUT", `/api/${kind}/order`, { ids })).map(toLabel),
+  };
+}
+
 export const api = {
   state: () => request<AppState>("GET", "/api/state"),
   videos: (f: Filters) => {
     const p = new URLSearchParams({ rated: f.rated, status: f.status, sort: f.sort, order: f.order });
     if (f.q.trim()) p.set("q", f.q.trim());
     if (f.genre) p.set("genre", f.genre);
+    if (f.name) p.set("name", f.name);
     return request<VideoItem[]>("GET", `/api/videos?${p}`);
   },
   video: (id: string) => request<VideoDetail>("GET", `/api/videos/${encodeURIComponent(id)}`),
   saveEvaluation: (id: string, body: EvaluationInput) =>
     request<VideoDetail>("PUT", `/api/videos/${encodeURIComponent(id)}/evaluation`, body),
-  genres: () => request<Genre[]>("GET", "/api/genres"),
-  addGenre: (name: string) => request<Genre>("POST", "/api/genres", { name }),
-  renameGenre: (id: number, name: string) => request<Genre>("PUT", `/api/genres/${id}`, { name }),
-  deleteGenre: (id: number) => request<{ deleted: boolean }>("DELETE", `/api/genres/${id}`),
-  applySettings: (video_dir: string, db_path: string, create_db: boolean) =>
-    request<AppState>("POST", "/api/settings", { video_dir, db_path, create_db }),
-  pick: (kind: "folder" | "db_open" | "db_new") =>
+  genres: labelApi("genres", "genre_id"),
+  names: labelApi("names", "name_id"),
+  applySettings: (video_dir: string, db_path: string, create_db: boolean, cache_dir: string) =>
+    request<AppState>("POST", "/api/settings", { video_dir, db_path, create_db, cache_dir }),
+  pick: (kind: "folder" | "cache_folder" | "db_open" | "db_new") =>
     request<{ path: string | null }>("POST", "/api/pick", { kind }),
   scan: () => request<{ started: boolean }>("POST", "/api/scan"),
   backup: () => request<{ path: string }>("POST", "/api/backup"),

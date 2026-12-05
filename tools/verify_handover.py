@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """引継ぎの検証プログラム（受入試験A03用）．
 
-video_rater のコードを一切使わず，Pythonの標準ライブラリだけで
+VideoRank（旧称 video_rater）のコードを一切使わず，Pythonの標準ライブラリだけで
 「動画フォルダ」と「管理DB」の2点から動画と評価の対応を復元できることを確かめる．
 仕様は docs/database.md に従う．
 
@@ -21,7 +21,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-SUPPORTED_SCHEMA = "2"
+SUPPORTED_SCHEMA = "3"
 
 
 def find_file(folder: Path, relative_path: str) -> Path | None:
@@ -48,8 +48,15 @@ def load(conn: sqlite3.Connection) -> list[dict]:
             "SELECT vg.video_id, g.name FROM video_genres vg"
             " JOIN genres g ON g.genre_id = vg.genre_id"):
         genres.setdefault(video_id, []).append(name)
+    # 名前も同じ構造（動画1本に複数）．
+    names: dict[str, list[str]] = {}
+    for video_id, name in conn.execute(
+            "SELECT vn.video_id, n.name FROM video_names vn"
+            " JOIN names n ON n.name_id = vn.name_id"):
+        names.setdefault(video_id, []).append(name)
     for v in videos:
         v["genres"] = sorted(genres.get(v["video_id"], []))
+        v["names"] = sorted(names.get(v["video_id"], []))
     return videos
 
 
@@ -107,7 +114,7 @@ def main() -> int:
         if ns.expect:
             expected = json.loads(ns.expect.read_text(encoding="utf-8"))
             key = lambda v: v["video_id"]  # noqa: E731
-            fields = ("video_id", "relative_path", "score", "memo", "genres")
+            fields = ("video_id", "relative_path", "score", "memo", "genres", "names")
             got = [{f: v[f] for f in fields} for v in sorted(videos, key=key)]
             want = [{f: v[f] for f in fields} for v in sorted(expected, key=key)]
             report["matched"] = got == want

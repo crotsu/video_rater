@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import type { AppState, Genre } from "./api";
+import type { AppState, Genre, Label } from "./api";
 import { ListView } from "./ListView";
 import { ManageView } from "./ManageView";
 import { WatchView } from "./WatchView";
@@ -19,6 +19,7 @@ export function App() {
   const [state, setState] = useState<AppState | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [genres, setGenres] = useState<Genre[]>([]);
+  const [names, setNames] = useState<Label[]>([]);
   const [view, setView] = useState<View>({ name: "list" });
   const [dataVersion, setDataVersion] = useState(0);
   const [question, setQuestion] = useState<Question | null>(null);
@@ -44,14 +45,16 @@ export function App() {
   const ready = state?.ready ?? false;
   const refreshGenres = useCallback(async () => {
     try {
-      setGenres(await api.genres());
+      const [g, n] = await Promise.all([api.genres.list(), api.names.list()]);
+      setGenres(g);
+      setNames(n);
     } catch {
       /* 状態表示側でエラーを出す */
     }
   }, []);
   useEffect(() => {
     if (ready) void refreshGenres();
-    else setGenres([]);
+    else { setGenres([]); setNames([]); }
   }, [ready, state?.db_path, refreshGenres]);
 
   // 未保存の変更があるときは，画面内の確認を挟む
@@ -93,7 +96,7 @@ export function App() {
   return (
     <div className="app">
       <header>
-        <h1>video_rater</h1>
+        <h1>VideoRank</h1>
         <nav>
           <button type="button" className={current.name !== "manage" ? "tab on" : "tab"} disabled={!ready}
             data-testid="nav-list" onClick={() => guarded(() => setView({ name: "list" }))}>動画一覧</button>
@@ -115,13 +118,14 @@ export function App() {
       </header>
       <main>
         {ready && (
-          <ListView active={current.name === "list"} genres={genres} refreshKey={refreshKey} onOpen={openVideo} />
+          <ListView active={current.name === "list"} genres={genres} names={names} refreshKey={refreshKey} onOpen={openVideo} />
         )}
         {current.name === "watch" && (
           <WatchView
             videoId={current.id}
             ids={current.ids}
             genres={genres}
+            names={names}
             scoreMin={state.score_min}
             scoreMax={state.score_max}
             onNavigate={(id) => setView({ name: "watch", id, ids: current.ids })}
@@ -137,6 +141,7 @@ export function App() {
             key={`${state.video_dir}|${state.db_path}`}
             state={state}
             genres={genres}
+            names={names}
             refreshKey={refreshKey}
             ask={setQuestion}
             onStateChanged={(s) => { void refreshState(s); bump(); }}

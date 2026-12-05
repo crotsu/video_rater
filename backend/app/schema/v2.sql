@@ -1,4 +1,4 @@
--- video_rater 管理DB スキーマ版 2
+-- VideoRank 管理DB スキーマ版 2
 -- 仕様の説明は docs/database.md を参照．
 
 CREATE TABLE meta (

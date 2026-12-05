@@ -232,7 +232,7 @@ def scan(conn: sqlite3.Connection, video_dir: str | Path,
             if fp is not None:
                 read[path] = (fp, info)
 
-    # ジャンル・得点・メモがすべて空の登録．消えても保持すべき評価がない．
+    # ジャンル・名前・得点・メモがすべて空の登録．消えても保持すべき評価がない．
     blank = {r[0] for r in conn.execute(
         "SELECT video_id FROM evaluations e"
         " WHERE score IS NULL AND memo = ''" + _NO_GENRE)}
@@ -289,13 +289,16 @@ def scan(conn: sqlite3.Connection, video_dir: str | Path,
     return result
 
 
-_NO_GENRE = " AND NOT EXISTS (SELECT 1 FROM video_genres g WHERE g.video_id = e.video_id)"
+# ジャンルも名前も付いていない（変数名は版2のときのまま）
+_NO_GENRE = (" AND NOT EXISTS (SELECT 1 FROM video_genres g WHERE g.video_id = e.video_id)"
+             " AND NOT EXISTS (SELECT 1 FROM video_names n WHERE n.video_id = e.video_id)")
 
 
 def _is_blank(conn: sqlite3.Connection, video_id: str) -> bool:
     row = conn.execute(
-        "SELECT score, memo, EXISTS (SELECT 1 FROM video_genres g"
-        " WHERE g.video_id = e.video_id) AS has_genre"
+        "SELECT score, memo, (EXISTS (SELECT 1 FROM video_genres g"
+        " WHERE g.video_id = e.video_id) OR EXISTS (SELECT 1 FROM video_names n"
+        " WHERE n.video_id = e.video_id)) AS has_genre"
         " FROM evaluations e WHERE video_id=?", (video_id,)).fetchone()
     return row is None or (
         not row["has_genre"] and row["score"] is None and row["memo"] == "")

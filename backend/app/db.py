@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 SCORE_MIN = 0
 SCORE_MAX = 100
 _SCHEMA_DIR = Path(__file__).parent / "schema"
@@ -47,7 +47,7 @@ def inspect_db(path: str | Path) -> dict[str, str]:
         rows = conn.execute("SELECT key, value FROM meta").fetchall()
     except sqlite3.Error as exc:
         raise NotADatabase(
-            "video_rater の管理DBではありません（meta表を読めません）．"
+            "VideoRank の管理DBではありません（meta表を読めません）．"
         ) from exc
     finally:
         conn.close()
@@ -56,14 +56,14 @@ def inspect_db(path: str | Path) -> dict[str, str]:
     if version != str(SCHEMA_VERSION):
         raise UnsupportedSchema(
             f"このDBのスキーマ版は {version!r} です．"
-            f"このアプリが対応するのは版 {SCHEMA_VERSION}（と，そこへ移行できる版 1）だけなので，"
+            f"このアプリが対応するのは版 {SCHEMA_VERSION}（と，そこへ移行できる古い版）だけなので，"
             "DBを変更せずに中止しました．"
         )
     return meta
 
 
 def prepare_db(path: str | Path) -> dict[str, str]:
-    """DBを使える状態にして meta を返す．古い版（1）なら，バックアップしてから移行する．
+    """DBを使える状態にして meta を返す．古い版なら，バックアップしてから順に移行する．
 
     対応外の版やDBでないファイルは，変更せずに例外を送出する．
     """
@@ -71,9 +71,9 @@ def prepare_db(path: str | Path) -> dict[str, str]:
     try:
         return inspect_db(path)
     except UnsupportedSchema:
-        if _stored_version(path) != "1":
+        if _stored_version(path) not in _MIGRATIONS:
             raise
-    migrate_v1_to_v2(path)
+    migrate(path)
     return inspect_db(path)
 
 
@@ -86,43 +86,67 @@ def _stored_version(path: Path) -> str | None:
     return row[0] if row else None
 
 
-def migrate_v1_to_v2(path: str | Path) -> Path:
-    """版1のDBを版2にする．移行前の状態を backups に残し，その場所を返す．
+def _counts_v1(conn: sqlite3.Connection) -> tuple:
+    return tuple(conn.execute(
+        "SELECT (SELECT COUNT(*) FROM evaluations),"
+        " (SELECT COUNT(*) FROM evaluations WHERE genre_id IS NOT NULL)").fetchone())
 
-    バックアップを作れなければ移行しない．移行は1つのトランザクションで行い，
-    途中で失敗したり検査に通らなかったりしたら，元のまま残す．
+
+def _counts_v2(conn: sqlite3.Connection) -> tuple:
+    return tuple(conn.execute(
+        "SELECT (SELECT COUNT(*) FROM evaluations),"
+        " (SELECT COUNT(*) FROM video_genres)").fetchone())
+
+
+def _genres(conn: sqlite3.Connection) -> list:
+    return conn.execute("SELECT genre_id, name FROM genres ORDER BY genre_id").fetchall()
+
+
+# 移行元の版 → (移行手順, 移行前に数えるもの, 移行後に数えるもの)．前後の値が一致しなければ取り消す．
+_MIGRATIONS = {
+    "1": ("migrate_v1_to_v2.sql", _counts_v1, _counts_v2),
+    "2": ("migrate_v2_to_v3.sql", _genres, _genres),
+}
+
+
+def migrate(path: str | Path) -> Path:
+    """古い版のDBを現在の版にする．移行前の状態を backups に残し，その場所を返す．
+
+    バックアップを作れなければ移行しない．版を1つ上げるごとに1つのトランザクションで行い，
+    途中で失敗したり検査に通らなかったりしたら，その段階を取り消して元のまま残す．
     """
     path = Path(path)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    saved = path.parent / "backups" / f"{path.stem}-before-v2-{stamp}.sqlite3"
+    saved = path.parent / "backups" / f"{path.stem}-before-v{SCHEMA_VERSION}-{stamp}.sqlite3"
     try:
         backup(path, saved)
     except (OSError, sqlite3.Error) as exc:
         raise DbError(
             f"DBを新しい版へ移行する前のバックアップを作れませんでした（{exc}）．"
             "DBは変更していません．") from exc
-    script = (_SCHEMA_DIR / "migrate_v1_to_v2.sql").read_text(encoding="utf-8")
     conn = sqlite3.connect(path, timeout=10, isolation_level=None)
     try:
         conn.execute("PRAGMA foreign_keys = OFF")
-        before = conn.execute(
-            "SELECT (SELECT COUNT(*) FROM evaluations),"
-            " (SELECT COUNT(*) FROM evaluations WHERE genre_id IS NOT NULL)").fetchone()
-        try:
-            conn.executescript("BEGIN IMMEDIATE;\n" + script)
-            after = conn.execute(
-                "SELECT (SELECT COUNT(*) FROM evaluations),"
-                " (SELECT COUNT(*) FROM video_genres)").fetchone()
-            if tuple(after) != tuple(before):
-                raise DbError("移行後の件数が移行前と一致しません．")
-            if conn.execute("PRAGMA foreign_key_check").fetchall():
-                raise DbError("移行後の参照関係に不整合があります．")
-            conn.execute("COMMIT")
-        except (sqlite3.Error, DbError) as exc:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise DbError(
-                f"DBを新しい版へ移行できませんでした（{exc}）．DBは元のままです．") from exc
+        while True:
+            row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+            step = _MIGRATIONS.get(row[0] if row else None)
+            if step is None:
+                break
+            name, count_before, count_after = step
+            script = (_SCHEMA_DIR / name).read_text(encoding="utf-8")
+            before = count_before(conn)
+            try:
+                conn.executescript("BEGIN IMMEDIATE;\n" + script)
+                if count_after(conn) != before:
+                    raise DbError("移行後の内容が移行前と一致しません．")
+                if conn.execute("PRAGMA foreign_key_check").fetchall():
+                    raise DbError("移行後の参照関係に不整合があります．")
+                conn.execute("COMMIT")
+            except (sqlite3.Error, DbError) as exc:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise DbError(
+                    f"DBを新しい版へ移行できませんでした（{exc}）．DBは元のままです．") from exc
     finally:
         conn.close()
     return saved
@@ -148,7 +172,7 @@ def create_db(path: str | Path) -> None:
                     ("score_min", str(SCORE_MIN)),
                     ("score_max", str(SCORE_MAX)),
                     ("created_at", now_iso()),
-                    ("created_by", "video_rater"),
+                    ("created_by", "VideoRank"),
                 ],
             )
     finally:

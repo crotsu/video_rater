@@ -137,11 +137,11 @@ main { position: relative; flex: 1; min-height: 0; }
 .stats { display: flex; gap: 28px; margin: 0; }
 .stats dt { color: var(--muted); font-size: 12px; }
 .stats dd { margin: 0; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.lost-list, .genre-list, .relink ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.lost-head, .genre-list li, .relink li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.lost-head .name, .genre-list .name, .relink .name { font-weight: 600; overflow-wrap: anywhere; }
+.lost-list, .label-list, .relink ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.lost-head, .label-list li, .relink li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.lost-head .name, .label-list .name, .relink .name { font-weight: 600; overflow-wrap: anywhere; }
 .lost-head button, .relink li button { margin-left: auto; }
-.genre-list .name { min-width: 160px; }
+.label-list .name { min-width: 160px; }
 .relink { margin: 8px 0 8px 12px; padding: 10px; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
 
 /* ---- 確認 ---- */
@@ -155,6 +155,13 @@ main { position: relative; flex: 1; min-height: 0; }
 }
 
 .rating .field { display: flex; flex-direction: column; gap: 6px; }
-.genre-picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.genre-toggle { border-radius: 999px; padding: 3px 12px; background: var(--panel-2); border: 1px solid var(--line); }
-.genre-toggle.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.label-picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.label-toggle { border-radius: 999px; padding: 3px 12px; background: var(--panel-2); border: 1px solid var(--line); }
+.label-toggle.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.label-list .move { padding: 2px 8px; }
+.label-list li[draggable="true"] { cursor: grab; border-radius: 4px; }
+.label-list li.dragging { opacity: 0.4; }
+.label-list li.drop-before { box-shadow: 0 -3px 0 -1px var(--accent); }
+.label-list li.drop-after { box-shadow: 0 3px 0 -1px var(--accent); }
+.label-list .grip { color: var(--muted); user-select: none; }
+.meta .person { color: var(--text); }

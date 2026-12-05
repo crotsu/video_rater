@@ -19,7 +19,7 @@ from app.main import create_app  # noqa: E402
 
 PORT = 8765
 BASE_URL = f"http://127.0.0.1:{PORT}"
-HEADERS = {"X-Requested-With": "video_rater"}
+HEADERS = {"X-Requested-With": "VideoRank"}
 
 
 @pytest.fixture(scope="session")
