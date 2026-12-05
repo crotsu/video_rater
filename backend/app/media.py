@@ -18,7 +18,7 @@ from .scanner import resolve_path
 
 POSTER_PARAMS = {"version": 1, "long_side": 480}
 PREVIEW_PARAMS = {
-    "version": 1, "interval": 20.0, "length": 2.0,
+    "version": 2, "sections": 10, "length": 2.0,
     "fps": 12, "long_side": 320, "crf": 30,
 }
 MIN_FREE_BYTES = 300 * 1024 * 1024
@@ -26,18 +26,18 @@ _FFMPEG = ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file"]
 
 
 def plan_segments(duration: float | None) -> list[tuple[float, float]]:
-    """原本の20秒ごとに最大2秒．(原本での開始秒, 長さ)の一覧を返す．"""
+    """原本を10等分し，各区間の先頭から最大2秒．(原本での開始秒, 長さ)の一覧を返す．
+
+    1区間が2秒以下（全長20秒以下）なら，各区間をすべて使うことになり全長と同じなので，
+    1本の区間として返す．
+    """
     if not duration or duration <= 0:
         return []
-    interval, length = PREVIEW_PARAMS["interval"], PREVIEW_PARAMS["length"]
-    segments: list[tuple[float, float]] = []
-    t = 0.0
-    while t < duration - 0.05:
-        seg = min(length, duration - t)
-        if seg >= 0.2 or not segments:
-            segments.append((t, seg))
-        t += interval
-    return segments
+    sections, length = PREVIEW_PARAMS["sections"], PREVIEW_PARAMS["length"]
+    step = duration / sections
+    if step <= length:
+        return [(0.0, float(duration))]
+    return [(i * step, length) for i in range(sections)]
 
 
 def _scale(long_side: int) -> str:

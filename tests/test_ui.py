@@ -188,7 +188,7 @@ SAMPLE = """() => {
 }"""
 
 
-def test_a09_hover_plays_scenes_every_20_seconds_then_stops(page):
+def test_a09_hover_plays_ten_sections_then_stops(page):
     page.get_by_test_id("search").fill("0_四色")
     page.wait_for_function(
         "() => document.querySelector('[data-testid=count]').innerText === '1 件'")
@@ -200,30 +200,38 @@ def test_a09_hover_plays_scenes_every_20_seconds_then_stops(page):
 
     samples = []
     started = time.perf_counter()
-    while time.perf_counter() - started < 11:
+    while time.perf_counter() - started < 24:
         s = page.evaluate(SAMPLE)
         if s:
             samples.append((time.perf_counter(), s))
         page.wait_for_timeout(80)
     first = samples[0][1]
-    assert abs(first["duration"] - 8.0) < 0.1
+    assert abs(first["duration"] - 20.0) < 0.1
     assert all(s["muted"] and s["audio"] == 0 for _, s in samples)  # 無音
-    # 場面ごとの色：0〜2秒＝原本0秒〜（赤），2〜4秒＝20秒〜（緑），4〜6秒＝40秒〜（青），6〜8秒＝60秒〜（黄）
-    expected = ["赤", "緑", "青", "黄"]
+    # 65秒を10等分した各区間の先頭2秒．プレビュー内の時刻から原本の時刻を求め，その色と比べる
+    def source_color(t: float) -> str:
+        src = int(t // 2) * 6.5 + t % 2
+        return "赤" if src < 20 else "緑" if src < 40 else "青" if src < 60 else "黄"
+
+    checked = 0
     for _, s in samples:
-        t = s["t"] % 8
-        if min(t % 2, 2 - t % 2) > 0.25:  # 場面の切り替わり付近は除く
-            assert s["color"] == expected[int(t // 2)], s
+        t = s["t"] % 20
+        near_cut = min(t % 2, 2 - t % 2) < 0.25           # 場面の切り替わり付近は除く
+        near_color_change = source_color(t - 0.25) != source_color(t + 0.25)
+        if not near_cut and not near_color_change:
+            assert s["color"] == source_color(t), s
+            checked += 1
+    assert checked > 100
     order = []
     for _, s in samples:
         if s["color"] != "?" and (not order or order[-1] != s["color"]):
             order.append(s["color"])
     assert order[:5] == ["赤", "緑", "青", "黄", "赤"]  # 最後まで進んだら冒頭に戻る
-    # 4場面を約8秒で一巡する
+    # 10場面を約20秒で一巡する
     wraps = [(a[0], b[0]) for a, b in zip(samples, samples[1:]) if b[1]["t"] < a[1]["t"]]
     assert wraps
     first_wrap = wraps[0][1] - (samples[0][0] - samples[0][1]["t"])
-    assert 7.0 < first_wrap < 9.5
+    assert 19.0 < first_wrap < 21.5
     assert "〜" in page.locator(".time-in-source").inner_text()  # 原本での時刻を表示
 
     # マウスを外すと止まる
@@ -347,6 +355,52 @@ def test_scoring_flow_save_and_next_keeps_list_state(page, server):
     page.get_by_test_id("memo").wait_for()
     page.get_by_test_id("save-next").click()
     page.get_by_test_id("finished").wait_for()
+
+
+def test_seek_keys_move_playback_position_only_outside_inputs(page):
+    page.get_by_test_id("search").fill("0_四色")
+    card = page.locator("[data-testid=card]", has_text="0_四色").first
+    card.click()
+    page.get_by_test_id("player").wait_for()
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=player]').readyState >= 2")
+    page.evaluate("() => document.querySelector('[data-testid=player]').pause()")
+
+    def position() -> float:
+        return page.evaluate("() => document.querySelector('[data-testid=player]').currentTime")
+
+    def set_position(t: float) -> None:
+        page.evaluate("t => { document.querySelector('[data-testid=player]').currentTime = t; }", t)
+
+    page.locator("body").click(position={"x": 5, "y": 5})  # 入力欄の外
+    for key, delta in (("z", 1), ("x", 3), ("c", 10), ("v", 30),
+                       ("a", -1), ("s", -3), ("d", -10), ("f", -30)):
+        set_position(32.0)
+        page.keyboard.press(key)
+        assert abs(position() - (32.0 + delta)) < 0.05, key
+
+    # 端を越えない
+    set_position(2.0)
+    page.keyboard.press("f")
+    assert position() == 0
+    set_position(60.0)
+    page.keyboard.press("v")
+    assert abs(position() - 65) < 0.5
+
+    # メモや得点の入力中は文字として入り，再生位置は動かない
+    set_position(32.0)
+    memo = page.get_by_test_id("memo")
+    memo.click()
+    page.keyboard.type("asdfzxcv")
+    assert memo.input_value().endswith("asdfzxcv")
+    page.get_by_test_id("title").click()
+    page.keyboard.press("v")
+    assert abs(position() - 32.0) < 0.05
+
+    # 修飾キー付きは対象外（⌘/Ctrl+S は保存のまま）
+    page.locator("body").click(position={"x": 5, "y": 5})
+    page.keyboard.press("Shift+v")
+    assert abs(position() - 32.0) < 0.05
 
 
 def test_manage_view_shows_counts_and_backup(page):

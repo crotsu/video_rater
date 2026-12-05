@@ -25,6 +25,20 @@ interface Form {
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
+// 再生位置を動かすキー（秒）．キーボード上の位置で判定するので，日本語入力中でも効く．
+const SEEK_KEYS: Record<string, number> = {
+  KeyA: -1, KeyS: -3, KeyD: -10, KeyF: -30,
+  KeyZ: 1, KeyX: 3, KeyC: 10, KeyV: 30,
+};
+
+function isTyping(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+  // スライダーやボタンでは文字を打たないので，ショートカットを有効にする
+  return target instanceof HTMLInputElement && target.type !== "range";
+}
+
 function toForm(d: VideoDetail): Form {
   return {
     title: d.title,
@@ -152,6 +166,22 @@ export function WatchView(props: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [save, saveAndNext]);
 
+  // 文字を入力していないときだけ，キーで再生位置を動かす
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing) return;
+      const delta = SEEK_KEYS[e.code];
+      if (delta === undefined || isTyping(e.target)) return;
+      const video = videoRef.current;
+      if (!video) return;
+      e.preventDefault();
+      const end = Number.isFinite(video.duration) ? video.duration : Infinity;
+      video.currentTime = Math.max(0, Math.min(end, video.currentTime + delta));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const addGenre = async () => {
     const name = (newGenre ?? "").trim();
     if (!name) return;
@@ -221,6 +251,9 @@ export function WatchView(props: Props) {
             {detail.width && detail.height && <span>{detail.width}×{detail.height}</span>}
             <span>{formatBytes(detail.size_bytes)}</span>
             <span className="filename" title={detail.relative_path}>{detail.relative_path}</span>
+          </div>
+          <div className="player-keys" data-testid="player-keys">
+            キー操作（入力欄の外で）：戻る A 1秒・S 3秒・D 10秒・F 30秒／進む Z 1秒・X 3秒・C 10秒・V 30秒
           </div>
         </div>
         <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>

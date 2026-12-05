@@ -29,13 +29,13 @@ def color_at(path: Path, second: float) -> str:
 
 
 @pytest.mark.parametrize("duration, expected", [
-    (65, [(0, 2), (20, 2), (40, 2), (60, 2)]),
-    (600, [(t, 2) for t in range(0, 600, 20)]),
-    (20, [(0, 2)]),
-    (8, [(0, 2)]),
+    (65, [(i * 6.5, 2) for i in range(10)]),
+    (600, [(t, 2) for t in range(0, 600, 60)]),
+    (7200, [(t, 2) for t in range(0, 7200, 720)]),
+    (30, [(t, 2) for t in range(0, 30, 3)]),
+    (20, [(0, 20)]),   # 1区間が2秒以下なら全長と同じ
+    (8, [(0, 8)]),
     (1, [(0, 1)]),
-    (60.1, [(0, 2), (20, 2), (40, 2)]),
-    (61, [(0, 2), (20, 2), (40, 2), (60, 1)]),
     (None, []),
     (0, []),
 ])
@@ -57,19 +57,18 @@ def test_a09_preview_of_four_color_video(client):
     assert v["codec_name"] == "h264"
     assert (v["width"], v["height"]) == (320, 180)
     assert v["r_frame_rate"] == "12/1"
-    assert int(v["nb_read_packets"]) == 96
-    assert abs(float(info["format"]["duration"]) - 8.0) < 0.01
-    # 0，20，40，60秒からの各2秒が，この順に並ぶ
-    assert [color_at(preview, t) for t in (1, 3, 5, 7)] == ["赤", "緑", "青", "黄"]
-    assert [color_at(preview, t) for t in (0.1, 1.9, 2.1, 3.9, 4.1, 5.9, 6.1, 7.8)] == [
-        "赤", "赤", "緑", "緑", "青", "青", "黄", "黄"]
+    assert int(v["nb_read_packets"]) == 240
+    assert abs(float(info["format"]["duration"]) - 20.0) < 0.01
+    # 65秒を10等分した 0，6.5，13，…，58.5秒からの各2秒が，この順に並ぶ．
+    # 原本は 0〜20秒が赤，20〜40秒が緑，40〜60秒が青，60秒〜が黄
+    assert [color_at(preview, t) for t in (1, 3, 5, 9, 11, 15, 17)] == [
+        "赤", "赤", "赤", "緑", "緑", "青", "青"]
+    # 区間の途中で色が変わる場面：19.5秒〜，39秒〜，58.5秒〜
+    assert [color_at(preview, t) for t in (6.2, 7.0, 12.4, 13.5, 18.5, 19.8)] == [
+        "赤", "緑", "緑", "青", "青", "黄"]
     meta = cache.read_meta("preview", video["video_id"])
     assert meta["segments"] == [
-        {"preview_start": 0.0, "source_start": 0.0, "length": 2.0},
-        {"preview_start": 2.0, "source_start": 20.0, "length": 2.0},
-        {"preview_start": 4.0, "source_start": 40.0, "length": 2.0},
-        {"preview_start": 6.0, "source_start": 60.0, "length": 2.0},
-    ]
+        {"preview_start": 2.0 * i, "source_start": 6.5 * i, "length": 2.0} for i in range(10)]
 
     r = client.http.get(f"/media/preview/{video['video_id']}")
     assert r.status_code == 200 and r.headers["content-type"] == "video/mp4"
@@ -85,10 +84,10 @@ def test_preview_shapes(client):
     client.wait_media()
     cache = client.app.state.rt.cache
     expect = {
-        "縦": (180, 320, 4.0),      # 30秒 → 0秒と20秒．縦横比を維持
-        "短い": (320, 180, 2.0),    # 20秒以下 → 冒頭2秒
-        "音声なし": (320, 180, 6.0),
-        "other": (160, 90, 2.0),    # 拡大はしない
+        "縦": (180, 320, 20.0),     # 30秒 → 3秒ごとに2秒ずつ．縦横比を維持
+        "短い": (320, 180, 8.0),    # 20秒以下 → 全長
+        "音声なし": (320, 180, 20.0),
+        "other": (160, 90, 5.0),    # 拡大はしない
     }
     for title, (w, h, seconds) in expect.items():
         video = client.by_title(title)

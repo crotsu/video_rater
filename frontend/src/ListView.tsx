@@ -7,8 +7,8 @@ const PAD = 16;
 const GAP = 14;
 const MIN_CARD = 220;
 const INFO_HEIGHT = 66;
-const HOVER_DELAY_MS = 300; // 素早く通過しただけでは再生しない
-const PREVIEW_INTERVAL = 20; // 原本での抽出間隔（秒）
+const HOVER_DELAY_MS = 400; // 素早く通過しただけでは再生しない
+const PREVIEW_SECTIONS = 10; // 原本を等分する数
 const PREVIEW_LENGTH = 2; // 各場面の長さ（秒）
 
 const DEFAULT_FILTERS: Filters = {
@@ -23,7 +23,7 @@ interface Props {
 }
 
 /** ホバーが確定したカードにだけ置く，無音のプレビュー動画． */
-function Preview({ src }: { src: string }) {
+function Preview({ src, duration }: { src: string; duration: number | null }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [shown, setShown] = useState(false);
   const [time, setTime] = useState(0);
@@ -41,7 +41,11 @@ function Preview({ src }: { src: string }) {
     };
   }, []);
 
-  const sourceTime = Math.floor(time / PREVIEW_LENGTH) * PREVIEW_INTERVAL + (time % PREVIEW_LENGTH);
+  // プレビュー内の時刻から，原本での時刻を求める（全長20秒以下は全長をそのまま再生している）
+  const step = (duration ?? 0) / PREVIEW_SECTIONS;
+  const sourceTime = step <= PREVIEW_LENGTH
+    ? time
+    : Math.min(PREVIEW_SECTIONS - 1, Math.floor(time / PREVIEW_LENGTH)) * step + (time % PREVIEW_LENGTH);
   return (
     <>
       <video
@@ -100,7 +104,7 @@ const Card = memo(function Card(props: CardProps) {
           <div className="no-poster">{lost ? statusLabel(item.file_status) : "サムネイルなし"}</div>
         )}
         {previewing && item.preview && (
-          <Preview src={`/media/preview/${item.video_id}?v=${item.media_key}`} />
+          <Preview src={`/media/preview/${item.video_id}?v=${item.media_key}`} duration={item.duration_seconds} />
         )}
         <span className="badge duration">{formatDuration(item.duration_seconds)}</span>
       </div>

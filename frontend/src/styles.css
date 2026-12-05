@@ -115,6 +115,7 @@ main { position: relative; flex: 1; min-height: 0; }
 .player video { flex: 1; min-height: 0; width: 100%; background: #000; border-radius: 8px; }
 .player-message { flex: 1; display: grid; place-items: center; text-align: center; padding: 24px; background: #000; border-radius: 8px; color: var(--muted); }
 .player-meta { display: flex; gap: 14px; align-items: center; color: var(--muted); font-size: 12px; flex: none; }
+.player-keys { color: var(--muted); font-size: 12px; flex: none; }
 .player-meta label { display: flex; gap: 6px; align-items: center; }
 .player-meta .filename { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45%; }
 .rating { display: flex; flex-direction: column; gap: 12px; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; overflow-y: auto; }
