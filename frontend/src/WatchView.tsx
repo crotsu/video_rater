@@ -18,7 +18,7 @@ interface Props {
 
 interface Form {
   title: string;
-  genreId: number | null;
+  genreIds: number[]; // 昇順
   score: string; // 空文字は未採点
   memo: string;
 }
@@ -42,7 +42,7 @@ function isTyping(target: EventTarget | null): boolean {
 function toForm(d: VideoDetail): Form {
   return {
     title: d.title,
-    genreId: d.genre_id,
+    genreIds: [...d.genre_ids].sort((a, b) => a - b),
     score: d.score === null ? "" : String(d.score),
     memo: d.memo,
   };
@@ -88,7 +88,7 @@ export function WatchView(props: Props) {
   const dirty = useMemo(() => {
     if (!detail || !form) return false;
     const base = toForm(detail);
-    return base.title !== form.title || base.genreId !== form.genreId ||
+    return base.title !== form.title || base.genreIds.join(",") !== form.genreIds.join(",") ||
       base.score !== form.score.trim() || base.memo !== form.memo;
   }, [detail, form]);
 
@@ -110,6 +110,11 @@ export function WatchView(props: Props) {
     setNotice(null);
   };
 
+  const toggleGenre = (id: number) =>
+    update("genreIds", form && form.genreIds.includes(id)
+      ? form.genreIds.filter((g) => g !== id)
+      : [...(form?.genreIds ?? []), id].sort((a, b) => a - b));
+
   const save = useCallback(async (): Promise<boolean> => {
     if (!form || saving) return false;
     const text = form.score.trim();
@@ -129,7 +134,7 @@ export function WatchView(props: Props) {
     setSaveError(null);
     try {
       const saved = await api.saveEvaluation(videoId, {
-        title: form.title, genre_id: form.genreId, score, memo: form.memo,
+        title: form.title, genre_ids: form.genreIds, score, memo: form.memo,
       });
       setDetail(saved);
       setForm(toForm(saved));
@@ -188,7 +193,8 @@ export function WatchView(props: Props) {
     try {
       const created = await api.addGenre(name);
       await props.onGenresChanged();
-      update("genreId", created.genre_id);
+      setForm((f) => (f ? { ...f, genreIds: [...new Set([...f.genreIds, created.genre_id])].sort((a, b) => a - b) } : f));
+      setNotice(null);
       setNewGenre(null);
       setSaveError(null);
     } catch (e) {
@@ -261,18 +267,25 @@ export function WatchView(props: Props) {
             <input type="text" value={form.title} data-testid="title"
               onChange={(e) => update("title", e.target.value)} />
           </label>
-          <label>ジャンル
-            <div className="row">
-              <select value={form.genreId === null ? "" : String(form.genreId)} data-testid="genre"
-                onChange={(e) => update("genreId", e.target.value === "" ? null : Number(e.target.value))}>
-                <option value="">（なし）</option>
-                {genres.map((g) => <option key={g.genre_id} value={g.genre_id}>{g.name}</option>)}
-              </select>
+          <div className="field" role="group" aria-label="ジャンル">
+            <span>ジャンル（複数選べます．押すたびに付け外し）</span>
+            <div className="genre-picker" data-testid="genres">
+              {genres.map((g) => {
+                const on = form.genreIds.includes(g.genre_id);
+                return (
+                  <button type="button" key={g.genre_id} className={on ? "genre-toggle on" : "genre-toggle"}
+                    aria-pressed={on} data-testid="genre-toggle"
+                    onClick={() => toggleGenre(g.genre_id)}>
+                    {g.name}
+                  </button>
+                );
+              })}
+              {genres.length === 0 && <span className="muted">（ジャンルはまだありません）</span>}
               <button type="button" className="ghost" onClick={() => setNewGenre(newGenre === null ? "" : null)}>
                 {newGenre === null ? "＋ 追加" : "やめる"}
               </button>
             </div>
-          </label>
+          </div>
           {newGenre !== null && (
             <div className="row">
               <input type="text" value={newGenre} placeholder="新しいジャンル名" autoFocus

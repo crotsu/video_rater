@@ -296,14 +296,26 @@ def test_scoring_flow_save_and_next_keeps_list_state(page, server):
     page.get_by_test_id("new-genre").fill("試験ジャンル")
     page.get_by_test_id("add-genre").click()
     page.wait_for_function(
-        "() => document.querySelector('[data-testid=genre]').selectedOptions[0].text === '試験ジャンル'")
+        "() => [...document.querySelectorAll('[data-testid=genre-toggle][aria-pressed=true]')]"
+        ".map(b => b.innerText).join() === '試験ジャンル'")
+    # 2つ目のジャンルを足して両方付け，1つ目を外して付け直す（押すたびに付け外し）
+    page.get_by_role("button", name="＋ 追加").click()
+    page.get_by_test_id("new-genre").fill("試験ジャンル2")
+    page.get_by_test_id("add-genre").click()
+    page.wait_for_function(
+        "() => document.querySelectorAll('[data-testid=genre-toggle][aria-pressed=true]').length === 2")
+    first_toggle = page.get_by_test_id("genre-toggle").filter(has_text=re.compile("^試験ジャンル$"))
+    first_toggle.click()
+    assert first_toggle.get_attribute("aria-pressed") == "false"
+    first_toggle.click()
+    assert first_toggle.get_attribute("aria-pressed") == "true"
     page.get_by_test_id("score").fill("85")
     page.get_by_test_id("save-next").click()
     page.wait_for_function(
         f"() => document.querySelector('.position').innerText === '{index + 2} / 1005'")
     saved = http.get(f"/api/videos/{first_id}").json()
     assert (saved["score"], saved["memo"]) == (85, "一行目\n二行目：日本語のメモ")
-    assert saved["genre_id"] is not None
+    assert len(saved["genre_ids"]) == 2
     assert page.get_by_test_id("score").input_value() == ""  # 次の動画は未採点
 
     # 0点も保存できる（未採点とは別）
@@ -411,5 +423,14 @@ def test_manage_view_shows_counts_and_backup(page):
     page.get_by_test_id("backup").click()
     page.get_by_test_id("manage-message").wait_for()
     assert "バックアップを作りました" in page.get_by_test_id("manage-message").inner_text()
+
+    # 作り直しは確認を挟む．やめれば何も起きない
+    page.get_by_test_id("regenerate-preview").click()
+    page.get_by_test_id("dialog-cancel").click()
+    assert "バックアップ" in page.get_by_test_id("manage-message").inner_text()
+    page.get_by_test_id("regenerate-preview").click()
+    page.get_by_test_id("dialog-confirm").click()
+    page.wait_for_function(
+        "() => (document.querySelector('[data-testid=manage-message]')?.innerText || '').includes('作り直しを始めました')")
     page.get_by_test_id("nav-list").click()
     page.wait_for_selector("[data-testid=card]")

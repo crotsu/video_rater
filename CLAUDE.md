@@ -33,4 +33,4 @@
 - `backend/app/`：FastAPI．`db.py`（スキーマ版・バックアップ），`scanner.py`（走査・再対応付け），`media.py`（サムネイル・プレビュー生成），`main.py`（API・配信・アクセス制限）
 - `frontend/src/`：React + TypeScript．一覧（`ListView`），視聴・採点（`WatchView`），管理・設定（`ManageView`）
 - `tools/verify_handover.py`：引継ぎの検証プログラム．アプリのコードを import しないこと
-- DBのスキーマを変えるときは，版を上げて `docs/database.md` を更新する
+- DBのスキーマを変えるときは，版を上げて `docs/database.md` を更新し，`backend/app/schema/` に新しいDDLと移行手順を置く．旧版のDBは，バックアップしてから移行する（`db.py` の `prepare_db`）

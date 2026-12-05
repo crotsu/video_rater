@@ -173,8 +173,8 @@ def _insert_video(conn: sqlite3.Connection, path: str, actual: str,
          info["width"], info["height"], size, mtime, fp, now, now),
     )
     conn.execute(
-        "INSERT INTO evaluations (video_id, genre_id, score, memo, updated_at)"
-        " VALUES (?, NULL, NULL, '', ?)",
+        "INSERT INTO evaluations (video_id, score, memo, updated_at)"
+        " VALUES (?, NULL, '', ?)",
         (video_id, now),
     )
 
@@ -234,8 +234,8 @@ def scan(conn: sqlite3.Connection, video_dir: str | Path,
 
     # ジャンル・得点・メモがすべて空の登録．消えても保持すべき評価がない．
     blank = {r[0] for r in conn.execute(
-        "SELECT video_id FROM evaluations"
-        " WHERE genre_id IS NULL AND score IS NULL AND memo = ''")}
+        "SELECT video_id FROM evaluations e"
+        " WHERE score IS NULL AND memo = ''" + _NO_GENRE)}
 
     def drop(video_id: str) -> None:
         conn.execute("DELETE FROM videos WHERE video_id=?", (video_id,))
@@ -289,12 +289,16 @@ def scan(conn: sqlite3.Connection, video_dir: str | Path,
     return result
 
 
+_NO_GENRE = " AND NOT EXISTS (SELECT 1 FROM video_genres g WHERE g.video_id = e.video_id)"
+
+
 def _is_blank(conn: sqlite3.Connection, video_id: str) -> bool:
     row = conn.execute(
-        "SELECT genre_id, score, memo FROM evaluations WHERE video_id=?",
-        (video_id,)).fetchone()
+        "SELECT score, memo, EXISTS (SELECT 1 FROM video_genres g"
+        " WHERE g.video_id = e.video_id) AS has_genre"
+        " FROM evaluations e WHERE video_id=?", (video_id,)).fetchone()
     return row is None or (
-        row["genre_id"] is None and row["score"] is None and row["memo"] == "")
+        not row["has_genre"] and row["score"] is None and row["memo"] == "")
 
 
 def relink_candidates(conn: sqlite3.Connection, video_id: str) -> list[dict]:
@@ -308,7 +312,7 @@ def relink_candidates(conn: sqlite3.Connection, video_id: str) -> list[dict]:
         " v.size_bytes, v.content_hash, v.created_at"
         " FROM videos v JOIN evaluations e USING (video_id)"
         " WHERE v.file_status='present' AND e.score IS NULL"
-        " AND e.genre_id IS NULL AND e.memo=''"
+        " AND e.memo=''" + _NO_GENRE +
         " ORDER BY v.created_at DESC, v.title").fetchall()
     out = []
     for r in rows:

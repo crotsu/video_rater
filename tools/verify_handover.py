@@ -21,7 +21,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-SUPPORTED_SCHEMA = "1"
+SUPPORTED_SCHEMA = "2"
 
 
 def find_file(folder: Path, relative_path: str) -> Path | None:
@@ -37,12 +37,20 @@ def find_file(folder: Path, relative_path: str) -> Path | None:
 def load(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute(
         "SELECT v.video_id, v.relative_path, v.title, v.file_status,"
-        " e.score, e.memo, g.name AS genre"
+        " e.score, e.memo"
         " FROM videos v JOIN evaluations e ON e.video_id = v.video_id"
-        " LEFT JOIN genres g ON g.genre_id = e.genre_id"
         " ORDER BY v.video_id").fetchall()
-    return [dict(zip(("video_id", "relative_path", "title", "file_status",
-                      "score", "memo", "genre"), r)) for r in rows]
+    videos = [dict(zip(("video_id", "relative_path", "title", "file_status",
+                        "score", "memo"), r)) for r in rows]
+    # ジャンルは動画1本に複数付く．名前の昇順の一覧にする．
+    genres: dict[str, list[str]] = {}
+    for video_id, name in conn.execute(
+            "SELECT vg.video_id, g.name FROM video_genres vg"
+            " JOIN genres g ON g.genre_id = vg.genre_id"):
+        genres.setdefault(video_id, []).append(name)
+    for v in videos:
+        v["genres"] = sorted(genres.get(v["video_id"], []))
+    return videos
 
 
 def can_play(path: Path) -> bool:
@@ -99,7 +107,7 @@ def main() -> int:
         if ns.expect:
             expected = json.loads(ns.expect.read_text(encoding="utf-8"))
             key = lambda v: v["video_id"]  # noqa: E731
-            fields = ("video_id", "relative_path", "score", "memo", "genre")
+            fields = ("video_id", "relative_path", "score", "memo", "genres")
             got = [{f: v[f] for f in fields} for v in sorted(videos, key=key)]
             want = [{f: v[f] for f in fields} for v in sorted(expected, key=key)]
             report["matched"] = got == want

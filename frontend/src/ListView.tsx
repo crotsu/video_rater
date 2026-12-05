@@ -116,7 +116,7 @@ const Card = memo(function Card(props: CardProps) {
           ) : (
             <span className="score">{item.score}点</span>
           )}
-          {genreName && <span className="genre">{genreName}</span>}
+          {genreName && <span className="genre" title={genreName}>{genreName}</span>}
           {item.has_memo && <span className="memo-mark" title="メモあり">メモ</span>}
           {lost && <span className="lost-mark">{statusLabel(item.file_status)}</span>}
         </div>
@@ -238,7 +238,7 @@ export function ListView({ active, genres, refreshKey, onOpen }: Props) {
           <Card
             key={item.video_id}
             item={item}
-            genreName={item.genre_id === null ? "" : genreNames.get(item.genre_id) ?? ""}
+            genreName={item.genre_ids.map((g) => genreNames.get(g) ?? "").filter(Boolean).join("・")}
             style={{
               width: cardWidth,
               height: cardHeight,

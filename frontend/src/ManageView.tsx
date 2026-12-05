@@ -178,6 +178,21 @@ export function ManageView(props: Props) {
     }
   };
 
+  const regenerate = (kind: "preview" | "all") =>
+    ask({
+      title: kind === "preview" ? "プレビューを作り直しますか？" : "サムネイルとプレビューを作り直しますか？",
+      message: (kind === "preview"
+        ? "すべての動画のホバー用プレビューを消して，作り直します．"
+        : "すべての動画のサムネイルとホバー用プレビューを消して，作り直します．") +
+        "動画の本数によっては長い時間がかかります．その間も一覧と採点は使えます．動画と評価は変わりません．",
+      confirm: "作り直す",
+      onConfirm: () => run(async () => {
+        await api.regenerate(kind);
+        props.onStateChanged();
+        return "作り直しを始めました．進み具合は上の件数に表示されます．";
+      }),
+    });
+
   const scan = state.scan;
   const media = state.media;
   return (
@@ -225,6 +240,14 @@ export function ManageView(props: Props) {
                 {media.state === "running" && "　生成中…（一覧と採点はそのまま使えます）"}
                 {media.state === "low_space" && "　空き容量が少ないため生成を止めています．"}
               </p>
+            )}
+            {media && (
+              <div className="actions left">
+                <button type="button" data-testid="regenerate-preview"
+                  onClick={() => regenerate("preview")}>プレビューを作り直す</button>
+                <button type="button" data-testid="regenerate-all"
+                  onClick={() => regenerate("all")}>サムネイルとプレビューを作り直す</button>
+              </div>
             )}
             {message && <div className={`banner ${message.kind}`} data-testid="manage-message">{message.text}</div>}
             <p className="muted small">

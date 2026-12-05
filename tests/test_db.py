@@ -32,7 +32,7 @@ def test_create_and_inspect(tmp_path):
     path = tmp_path / "r.sqlite3"
     dbm.create_db(path)
     meta = dbm.inspect_db(path)
-    assert meta["schema_version"] == "1"
+    assert meta["schema_version"] == "2"
     assert (meta["score_min"], meta["score_max"]) == ("0", "100")
     with pytest.raises(dbm.DbError):
         dbm.create_db(path)  # 既存のDBを上書きしない
@@ -52,7 +52,13 @@ def test_score_constraint(conn, bad):
 
 def test_foreign_keys(conn):
     with pytest.raises(sqlite3.IntegrityError):
-        conn.execute("UPDATE evaluations SET genre_id = 999")
+        conn.execute("INSERT INTO video_genres VALUES ('v1', 999)")
+    conn.execute("INSERT INTO genres (genre_id, name) VALUES (1, 'a'), (2, 'b')")
+    conn.execute("INSERT INTO video_genres VALUES ('v1', 1), ('v1', 2)")  # 複数付けられる
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO video_genres VALUES ('v1', 1)")          # 同じものは1回だけ
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("DELETE FROM genres WHERE genre_id = 1")              # 使用中は消せない
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO evaluations (video_id, updated_at) VALUES ('none','t')")
 
@@ -71,7 +77,7 @@ def test_a08_unsupported_schema_is_refused_unchanged(tmp_path, make_client, libr
     future = tmp_path / "future.sqlite3"
     dbm.create_db(future)
     c = sqlite3.connect(future)
-    c.execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
+    c.execute("UPDATE meta SET value = '99' WHERE key = 'schema_version'")
     c.commit()
     c.close()
     not_db = tmp_path / "memo.sqlite3"
@@ -136,4 +142,166 @@ def test_f13_backup_is_standalone(client):
                     (video["video_id"],)).fetchone()
     c.close()
     assert row == (70, "バックアップ前")
-    assert dbm.inspect_db(snapshot)["schema_version"] == "1"
+    assert dbm.inspect_db(snapshot)["schema_version"] == "2"
+
+
+# ---- 版1から版2への移行（ジャンルを複数付けられるようにした） ----
+
+V1_DDL = Path(dbm.__file__).parent / "schema" / "v1.sql"
+
+
+def make_v1_db(path: Path, videos: list[tuple[str, str]]) -> None:
+    """版1のアプリが作ったのと同じ形のDBを作る．videos は (video_id, ファイル名)．"""
+    c = sqlite3.connect(path)
+    c.executescript(V1_DDL.read_text(encoding="utf-8"))
+    c.executemany("INSERT INTO meta VALUES (?, ?)", [
+        ("schema_version", "1"), ("db_id", "11111111-2222-3333-4444-555555555555"),
+        ("score_min", "0"), ("score_max", "100"),
+        ("created_at", "2026-12-05T00:00:00Z"), ("created_by", "video_rater")])
+    c.execute("INSERT INTO genres (genre_id, name) VALUES (1, '映画'), (2, '音楽')")
+    for video_id, name in videos:
+        c.execute("INSERT INTO videos VALUES (?,?,?,1.0,2,2,10,1,'h','present','t','t')",
+                  (video_id, name, Path(name).stem))
+    c.commit()
+    c.close()
+
+
+def test_migration_v1_to_v2_keeps_everything(tmp_path):
+    path = tmp_path / "old.sqlite3"
+    make_v1_db(path, [("a", "a.mp4"), ("b", "b.mp4"), ("c", "c.mp4"), ("d", "d.mp4")])
+    c = sqlite3.connect(path)
+    c.executemany("INSERT INTO evaluations VALUES (?,?,?,?,?)", [
+        ("a", 1, 85, "一行目\n二行目", "2026-12-05T01:00:00Z"),
+        ("b", 2, 0, "", "2026-12-05T02:00:00Z"),      # 0点
+        ("c", None, None, "メモだけ", "2026-12-05T03:00:00Z"),
+        ("d", None, None, "", "2026-12-05T04:00:00Z")])
+    c.commit()
+    c.close()
+    original = sha(path)
+
+    meta = dbm.prepare_db(path)
+    assert meta["schema_version"] == "2"
+    assert meta["db_id"] == "11111111-2222-3333-4444-555555555555"  # キャッシュを引き継げる
+
+    c = dbm.connect(path)
+    assert [tuple(r) for r in c.execute(
+        "SELECT video_id, score, memo, updated_at FROM evaluations ORDER BY video_id")] == [
+        ("a", 85, "一行目\n二行目", "2026-12-05T01:00:00Z"),
+        ("b", 0, "", "2026-12-05T02:00:00Z"),
+        ("c", None, "メモだけ", "2026-12-05T03:00:00Z"),
+        ("d", None, "", "2026-12-05T04:00:00Z")]
+    assert [tuple(r) for r in c.execute(
+        "SELECT video_id, genre_id FROM video_genres ORDER BY video_id")] == [("a", 1), ("b", 2)]
+    assert "genre_id" not in [r[1] for r in c.execute("PRAGMA table_info(evaluations)")]
+    assert c.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    # 移行後も制約が働く
+    with pytest.raises(sqlite3.IntegrityError):
+        c.execute("UPDATE evaluations SET score = 101")
+    with pytest.raises(sqlite3.IntegrityError):
+        c.execute("DELETE FROM genres WHERE genre_id = 1")
+    c.execute("DELETE FROM videos WHERE video_id = 'a'")  # 動画を消すと評価とジャンルも消える
+    assert c.execute("SELECT COUNT(*) FROM video_genres WHERE video_id='a'").fetchone()[0] == 0
+    c.close()
+
+    # 移行前の状態が backups に残る
+    saved = list((tmp_path / "backups").glob("old-before-v2-*.sqlite3"))
+    assert len(saved) == 1
+    c = sqlite3.connect(saved[0])
+    assert c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "1"
+    assert c.execute("SELECT genre_id, score FROM evaluations WHERE video_id='a'").fetchone() == (1, 85)
+    c.close()
+    assert sha(path) != original
+    # 2回目は何もしない
+    before = sha(path)
+    dbm.prepare_db(path)
+    assert sha(path) == before and len(list((tmp_path / "backups").iterdir())) == 1
+
+
+def test_migrated_db_has_same_structure_as_new_db(tmp_path):
+    old, new = tmp_path / "old.sqlite3", tmp_path / "new.sqlite3"
+    make_v1_db(old, [])
+    dbm.prepare_db(old)
+    dbm.create_db(new)
+
+    def structure(path):
+        c = sqlite3.connect(path)
+        tables = [r[0] for r in c.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+        out = {t: ([tuple(r[1:]) for r in c.execute(f"PRAGMA table_info({t})")],
+                   sorted(tuple(r[2:]) for r in c.execute(f"PRAGMA foreign_key_list({t})")))
+               for t in tables}
+        out["indexes"] = sorted(r[0] for r in c.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%'"))
+        c.close()
+        return out
+
+    assert structure(old) == structure(new)
+
+
+def test_migration_failure_leaves_db_unchanged(tmp_path, monkeypatch):
+    path = tmp_path / "old.sqlite3"
+    make_v1_db(path, [("a", "a.mp4")])
+    c = sqlite3.connect(path)
+    c.execute("INSERT INTO evaluations VALUES ('a', 1, 50, 'm', 't')")
+    c.commit()
+    c.close()
+    before = sha(path)
+
+    # バックアップを作れなければ，移行を始めない
+    (tmp_path / "backups").write_text("フォルダを作れないようにする")
+    with pytest.raises(dbm.DbError, match="バックアップ"):
+        dbm.prepare_db(path)
+    assert sha(path) == before
+    (tmp_path / "backups").unlink()
+
+    # 移行の途中で失敗したら，全体を取り消す
+    broken = tmp_path / "schema"
+    broken.mkdir()
+    script = (Path(dbm.__file__).parent / "schema" / "migrate_v1_to_v2.sql").read_text("utf-8")
+    (broken / "migrate_v1_to_v2.sql").write_text(
+        script.replace("UPDATE meta SET", "INSERT INTO no_such_table VALUES (1);\nUPDATE meta SET"),
+        encoding="utf-8")
+    monkeypatch.setattr(dbm, "_SCHEMA_DIR", broken)
+    with pytest.raises(dbm.DbError, match="元のまま"):
+        dbm.prepare_db(path)
+    c = sqlite3.connect(path)
+    assert c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "1"
+    assert c.execute("SELECT genre_id, score, memo FROM evaluations").fetchall() == [(1, 50, "m")]
+    assert c.execute("SELECT name FROM sqlite_master WHERE name='video_genres'").fetchall() == []
+    c.close()
+
+
+def test_app_opens_v1_db_and_migrates_it(tmp_path, make_client, library):
+    """版1のアプリで使っていたDBを，新しいアプリで開く（起動時と，設定で指定したとき）．"""
+    client = make_client()
+    db_path = tmp_path / "r.sqlite3"
+    client.setup(library, db_path)
+    ids = {v["title"]: v["video_id"] for v in client.videos()}
+    client.close()
+
+    # このDBを版1の形に作り直す（版1のアプリが保存した状態を再現する）
+    old = tmp_path / "v1.sqlite3"
+    c = sqlite3.connect(old)
+    c.executescript(V1_DDL.read_text(encoding="utf-8"))
+    c.execute("ATTACH DATABASE ? AS cur", (str(db_path),))
+    c.execute("INSERT INTO meta SELECT * FROM cur.meta")
+    c.execute("UPDATE meta SET value='1' WHERE key='schema_version'")
+    c.execute("INSERT INTO videos SELECT * FROM cur.videos")
+    c.execute("INSERT INTO genres (genre_id, name) VALUES (7, '旅行')")
+    c.execute("INSERT INTO evaluations SELECT video_id, NULL, NULL, '', updated_at FROM cur.evaluations")
+    c.execute("UPDATE evaluations SET genre_id=7, score=90, memo='版1で付けた評価' WHERE video_id=?",
+              (ids["四色"],))
+    c.commit()
+    c.execute("DETACH DATABASE cur")
+    c.close()
+    db_path.unlink()
+    old.rename(db_path)
+
+    again = make_client()  # 起動時に移行される
+    state = again.http.get("/api/state").json()
+    assert state["ready"] is True and state["db_error"] is None
+    video = again.http.get(f"/api/videos/{ids['四色']}").json()
+    assert (video["score"], video["memo"], video["genre_ids"]) == (90, "版1で付けた評価", [7])
+    assert again.scan()["counts"]["total"] == 5
+    assert len(list((tmp_path / "backups").glob("r-before-v2-*.sqlite3"))) == 1

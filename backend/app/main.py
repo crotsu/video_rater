@@ -72,7 +72,7 @@ class Runtime:
             if not self.config.configured:
                 return
             try:
-                meta = dbm.inspect_db(self.config.db_path)
+                meta = dbm.prepare_db(self.config.db_path)
             except dbm.DbError as exc:
                 self.db_error = str(exc)
                 return
@@ -145,7 +145,7 @@ class SettingsIn(BaseModel):
 
 class EvaluationIn(BaseModel):
     title: str | None = Field(default=None, max_length=500)
-    genre_id: StrictInt | None = None
+    genre_ids: list[StrictInt] = Field(default_factory=list, max_length=200)
     score: StrictInt | None = Field(default=None, ge=dbm.SCORE_MIN, le=dbm.SCORE_MAX)
     memo: str = Field(default="", max_length=100_000)
 
@@ -156,6 +156,10 @@ class GenreIn(BaseModel):
 
 class RelinkIn(BaseModel):
     target_video_id: str
+
+
+class RegenerateIn(BaseModel):
+    kind: Literal["preview", "all"]
 
 
 class PickIn(BaseModel):
@@ -268,6 +272,8 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
         present = d["file_status"] == "present"
         d["size_bytes"] = source[0]
         d["has_memo"] = bool(d["has_memo"])
+        genre_list = d.pop("genre_list")
+        d["genre_ids"] = sorted(int(g) for g in genre_list.split(",")) if genre_list else []
         d["poster"] = present and rt.cache.status("poster", d["video_id"], source) == "ok"
         d["preview"] = present and rt.cache.status("preview", d["video_id"], source) == "ok"
         d["media_key"] = f"{source[0]}-{source[1]}"
@@ -276,7 +282,9 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
     select_item = (
         "SELECT v.video_id, v.title, v.relative_path, v.duration_seconds, v.width,"
         " v.height, v.size_bytes AS size_bytes_raw, v.mtime_ns, v.file_status,"
-        " v.created_at, e.score, e.genre_id, (e.memo <> '') AS has_memo,"
+        " v.created_at, e.score, (e.memo <> '') AS has_memo,"
+        " (SELECT group_concat(g.genre_id) FROM video_genres g"
+        "  WHERE g.video_id = v.video_id) AS genre_list,"
         " e.updated_at AS evaluated_at"
         " FROM videos v JOIN evaluations e USING (video_id)")
 
@@ -325,7 +333,7 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
             raise HTTPException(409, "走査中です．終わってから変更してください．")
         try:
             if db_path.exists():
-                dbm.inspect_db(db_path)
+                dbm.prepare_db(db_path)
             elif body.create_db:
                 dbm.create_db(db_path)
             else:
@@ -386,6 +394,16 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
             raise HTTPException(500, f"バックアップに失敗しました（{exc}）．") from exc
         return {"path": str(dest)}
 
+    @app.post("/api/media/regenerate")
+    def post_regenerate(body: RegenerateIn):
+        """サムネイル・プレビューを消して作り直す．原本と評価には触れない．"""
+        if not rt.ready or not rt.cache or not rt.worker:
+            raise HTTPException(409, "DBが設定されていません．")
+        kinds = ("preview",) if body.kind == "preview" else ("poster", "preview")
+        removed = rt.cache.reset(kinds)
+        rt.worker.wake()
+        return {"removed": removed}
+
     # ---- ジャンル ---------------------------------------------------
 
     @app.get("/api/genres")
@@ -393,7 +411,7 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
         with database() as conn:
             return [dict(r) for r in conn.execute(
                 "SELECT g.genre_id, g.name, COUNT(e.video_id) AS video_count"
-                " FROM genres g LEFT JOIN evaluations e USING (genre_id)"
+                " FROM genres g LEFT JOIN video_genres e USING (genre_id)"
                 " GROUP BY g.genre_id ORDER BY g.name COLLATE NOCASE")]
 
     def _genre_name(body: GenreIn) -> str:
@@ -466,11 +484,13 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
         elif status == "missing":
             where.append("v.file_status <> 'present'")
         if genre == "none":
-            where.append("e.genre_id IS NULL")
+            where.append("NOT EXISTS (SELECT 1 FROM video_genres g"
+                         " WHERE g.video_id = v.video_id)")
         elif genre:
             if not genre.isdigit():
                 raise HTTPException(400, "ジャンルの指定が正しくありません．")
-            where.append("e.genre_id = ?")
+            where.append("EXISTS (SELECT 1 FROM video_genres g"
+                         " WHERE g.video_id = v.video_id AND g.genre_id = ?)")
             args.append(int(genre))
         if score_min is not None:
             where.append("e.score >= ?")
@@ -510,9 +530,13 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
             try:
                 with conn:
                     conn.execute(
-                        "UPDATE evaluations SET genre_id=?, score=?, memo=?,"
+                        "UPDATE evaluations SET score=?, memo=?,"
                         " updated_at=? WHERE video_id=?",
-                        (body.genre_id, body.score, body.memo, now, video_id))
+                        (body.score, body.memo, now, video_id))
+                    conn.execute("DELETE FROM video_genres WHERE video_id=?", (video_id,))
+                    conn.executemany(
+                        "INSERT INTO video_genres (video_id, genre_id) VALUES (?, ?)",
+                        [(video_id, g) for g in sorted(set(body.genre_ids))])
                     if body.title is not None:
                         title = body.title.strip()
                         if not title:

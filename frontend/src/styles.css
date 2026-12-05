@@ -153,3 +153,8 @@ main { position: relative; flex: 1; min-height: 0; }
 @media (max-width: 860px) {
   .watch-body { grid-template-columns: 1fr; grid-template-rows: minmax(200px, 45vh) 1fr; }
 }
+
+.rating .field { display: flex; flex-direction: column; gap: 6px; }
+.genre-picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.genre-toggle { border-radius: 999px; padding: 3px 12px; background: var(--panel-2); border: 1px solid var(--line); }
+.genre-toggle.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }

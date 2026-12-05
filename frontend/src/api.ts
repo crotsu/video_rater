@@ -13,7 +13,7 @@ export interface VideoItem {
   file_status: FileStatus;
   created_at: string;
   score: number | null;
-  genre_id: number | null;
+  genre_ids: number[];
   has_memo: boolean;
   evaluated_at: string;
   poster: boolean;
@@ -93,7 +93,7 @@ export interface Candidate {
 
 export interface EvaluationInput {
   title: string;
-  genre_id: number | null;
+  genre_ids: number[];
   score: number | null;
   memo: string;
 }
@@ -145,6 +145,8 @@ export const api = {
     request<{ path: string | null }>("POST", "/api/pick", { kind }),
   scan: () => request<{ started: boolean }>("POST", "/api/scan"),
   backup: () => request<{ path: string }>("POST", "/api/backup"),
+  regenerate: (kind: "preview" | "all") =>
+    request<{ removed: number }>("POST", "/api/media/regenerate", { kind }),
   relinkCandidates: (id: string) =>
     request<Candidate[]>("GET", `/api/videos/${encodeURIComponent(id)}/relink-candidates`),
   relink: (id: string, target: string) =>

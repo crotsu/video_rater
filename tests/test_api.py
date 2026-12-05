@@ -24,19 +24,22 @@ def test_a02_scores_genre_memo_survive_restart(make_client, library, tmp_path):
     genre = client.http.post("/api/genres", json={"name": "ドキュメンタリー"}).json()
     zero, high, memo_only, untouched = (
         client.by_title(t) for t in ("四色", "縦", "短い", "other"))
-    assert put(client, zero["video_id"], score=0, genre_id=genre["genre_id"],
+    second = client.http.post("/api/genres", json={"name": "旅行"}).json()
+    both = sorted([genre["genre_id"], second["genre_id"]])
+    assert put(client, zero["video_id"], score=0, genre_ids=both,
                memo=MEMO).status_code == 200
     assert put(client, high["video_id"], score=85, memo="").status_code == 200
     # 得点なしでジャンルとメモだけ保存できる
     assert put(client, memo_only["video_id"], score=None,
-               genre_id=genre["genre_id"], memo="あとで採点").status_code == 200
+               genre_ids=[genre["genre_id"]], memo="あとで採点").status_code == 200
     client.close()
 
     again = make_client()
     saved = again.http.get(f"/api/videos/{zero['video_id']}").json()
     assert saved["score"] == 0
     assert saved["memo"] == MEMO
-    assert saved["genre_id"] == genre["genre_id"]
+    assert saved["genre_ids"] == both  # 複数のジャンル
+    assert [v["genre_ids"] for v in again.videos() if v["video_id"] == zero["video_id"]] == [both]
     assert again.http.get(f"/api/videos/{high['video_id']}").json()["score"] == 85
     pending = again.http.get(f"/api/videos/{memo_only['video_id']}").json()
     assert pending["score"] is None and pending["memo"] == "あとで採点"
@@ -69,7 +72,8 @@ def test_invalid_score_is_rejected(client, score):
 
 def test_unknown_genre_or_video(client):
     video = client.videos()[0]
-    assert put(client, video["video_id"], genre_id=12345, memo="").status_code == 400
+    assert put(client, video["video_id"], genre_ids=[12345], memo="").status_code == 400
+    assert put(client, video["video_id"], genre_ids="x", memo="").status_code == 422
     assert put(client, "no-such-id", score=1, memo="").status_code == 404
     assert client.http.get("/api/videos/no-such-id").status_code == 404
 
@@ -81,14 +85,22 @@ def test_genres(client):
     assert client.http.put(f"/api/genres/{a['genre_id']}",
                            json={"name": "洋画"}).status_code == 200
     video = client.videos()[0]
-    put(client, video["video_id"], genre_id=a["genre_id"], memo="")
+    b = client.http.post("/api/genres", json={"name": "邦画"}).json()
+    put(client, video["video_id"], genre_ids=[a["genre_id"], b["genre_id"], a["genre_id"]], memo="")
+    other = client.videos()[1]
+    put(client, other["video_id"], genre_ids=[b["genre_id"]], memo="")
+    assert [v["video_id"] for v in client.videos(genre=str(b["genre_id"]))] == [
+        video["video_id"], other["video_id"]]
+    put(client, other["video_id"], genre_ids=[], memo="")
+    put(client, video["video_id"], genre_ids=[a["genre_id"]], memo="")  # 付け外しは置き換え
+    assert client.http.delete(f"/api/genres/{b['genre_id']}").status_code == 200
     listed = client.http.get("/api/genres").json()
     assert listed == [{"genre_id": a["genre_id"], "name": "洋画", "video_count": 1}]
     assert [v["video_id"] for v in client.videos(genre=str(a["genre_id"]))] == [
         video["video_id"]]
     assert len(client.videos(genre="none")) == 4
     assert client.http.delete(f"/api/genres/{a['genre_id']}").status_code == 409
-    put(client, video["video_id"], genre_id=None, memo="")
+    put(client, video["video_id"], genre_ids=[], memo="")
     assert client.http.delete(f"/api/genres/{a['genre_id']}").status_code == 200
 
 
@@ -141,17 +153,18 @@ def test_a03_handover_with_folder_and_db_only(make_client, library, tmp_path):
     client = make_client()
     client.setup(library, tmp_path / "r.sqlite3")
     genre = client.http.post("/api/genres", json={"name": "テスト用"}).json()
+    extra = client.http.post("/api/genres", json={"name": "二つ目"}).json()
     for i, v in enumerate(client.videos()):
         if i:  # 1本は未採点のまま
             put(client, v["video_id"], score=i * 20, memo=f"評価{i}\n改行つき",
-                genre_id=genre["genre_id"] if i % 2 else None)
+                genre_ids=[genre["genre_id"], extra["genre_id"]][: i % 3])
     genres = {g["genre_id"]: g["name"] for g in client.http.get("/api/genres").json()}
     expected = []
     for v in client.videos(status="all"):
         d = client.http.get(f"/api/videos/{v['video_id']}").json()
         expected.append({"video_id": d["video_id"], "relative_path": d["relative_path"],
                          "score": d["score"], "memo": d["memo"],
-                         "genre": genres.get(d["genre_id"])})
+                         "genres": sorted(genres[g] for g in d["genre_ids"])})
     snapshot = Path(client.http.post("/api/backup").json()["path"])
     client.close()  # 旧アプリは動かさない
 
@@ -171,7 +184,7 @@ def test_a03_handover_with_folder_and_db_only(make_client, library, tmp_path):
         capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     report = json.loads(result.stdout)
-    assert report == {"ok": True, "problems": [], "schema_version": "1", "videos": 5,
+    assert report == {"ok": True, "problems": [], "schema_version": "2", "videos": 5,
                       "located": 5, "matched": True, "played": True, "edited": True}
 
     # 検証プログラムが編集したDBを，このアプリでも引き続き開いて採点できる

@@ -66,6 +66,7 @@ class MediaCache:
             d.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._known: dict[tuple[str, str], tuple[list, str]] = {}
+        self._epoch = 0  # reset のたびに進める．古い判定結果を覚え直さないため
 
     def media_path(self, kind: str, video_id: str) -> Path:
         if kind == "poster":
@@ -86,6 +87,7 @@ class MediaCache:
         """'ok'（完成品あり）・'failed'（同じ原本で生成失敗済み）・'none'．"""
         key = (kind, video_id)
         with self._lock:
+            epoch = self._epoch
             hit = self._known.get(key)
             if hit and hit[0] == source:
                 return hit[1]
@@ -98,8 +100,27 @@ class MediaCache:
             elif meta.get("status") == "ok" and self.media_path(kind, video_id).is_file():
                 state = "ok"
         with self._lock:
-            self._known[key] = (source, state)
+            if epoch == self._epoch:
+                self._known[key] = (source, state)
         return state
+
+    def reset(self, kinds: tuple[str, ...]) -> int:
+        """指定した種類の生成物と記録（失敗の記録を含む）をすべて消す．消した完成品の数を返す．"""
+        removed = 0
+        for kind in kinds:
+            base = self.posters if kind == "poster" else self.previews
+            suffix = ".jpg" if kind == "poster" else ".mp4"
+            for path in list(base.iterdir()):
+                if path.suffix == ".json":
+                    path.unlink(missing_ok=True)
+            for path in list(base.iterdir()):
+                if path.suffix == suffix:
+                    path.unlink(missing_ok=True)
+                    removed += 1
+        with self._lock:
+            self._epoch += 1
+            self._known.clear()
+        return removed
 
     def forget(self, video_id: str | None = None) -> None:
         with self._lock:

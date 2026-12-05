@@ -80,6 +80,48 @@ def test_a09_preview_of_four_color_video(client):
     assert poster.status_code == 200 and poster.content[:2] == b"\xff\xd8"
 
 
+def test_regenerate_rebuilds_previews_and_keeps_everything_else(client, library):
+    client.wait_media()
+    cache = client.app.state.rt.cache
+    video = client.by_title("四色")
+    r = client.http.put(f"/api/videos/{video['video_id']}/evaluation",
+                        json={"score": 70, "memo": "作り直しても残る"})
+    assert r.status_code == 200
+    originals = {p.name: p.read_bytes() for p in library.iterdir()}
+    posters = {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in cache.posters.glob("*.jpg")}
+    previews = {p.name: p.stat().st_ino for p in cache.previews.glob("*.mp4")}
+    assert len(posters) == 5 and len(previews) == 5
+    # 壊れた記録（失敗扱い）も作り直しの対象になる
+    broken = cache.meta_path("preview", video["video_id"])
+    broken.write_text('{"status": "failed"}')
+
+    # プレビューだけ：静止画は同じファイルのまま
+    r = client.http.post("/api/media/regenerate", json={"kind": "preview"})
+    assert r.status_code == 200 and r.json() == {"removed": 5}
+    media = client.wait_media()
+    assert media["previews_ready"] == 5 and media["previews_failed"] == 0
+    after = {p.name: p.stat().st_ino for p in cache.previews.glob("*.mp4")}
+    assert after.keys() == previews.keys()
+    assert all(after[name] != previews[name] for name in previews)  # 新しく作ったファイル
+    assert {p.name: (p.stat().st_mtime_ns, p.read_bytes())
+            for p in cache.posters.glob("*.jpg")} == posters
+    assert all(v["poster"] and v["preview"] for v in client.videos())
+
+    # 両方
+    r = client.http.post("/api/media/regenerate", json={"kind": "all"})
+    assert r.json() == {"removed": 10}
+    media = client.wait_media()
+    assert media["posters_ready"] == 5 and media["previews_ready"] == 5
+    assert all(p.stat().st_mtime_ns != posters[p.name][0] for p in cache.posters.glob("*.jpg"))
+
+    # 原本と評価は変わらない
+    assert {p.name: p.read_bytes() for p in library.iterdir()} == originals
+    kept = client.http.get(f"/api/videos/{video['video_id']}").json()
+    assert (kept["score"], kept["memo"]) == (70, "作り直しても残る")
+    assert client.http.post("/api/media/regenerate", json={"kind": "x"}).status_code == 422
+    assert not list(cache.tmp.iterdir())
+
+
 def test_preview_shapes(client):
     client.wait_media()
     cache = client.app.state.rt.cache

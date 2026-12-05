@@ -100,7 +100,7 @@ class Client:
                     and m["previews_ready"] + m["previews_failed"] >= total):
                 return m
             time.sleep(0.1)
-        raise AssertionError("サムネイル・プレビューの生成が終わりません")
+        raise AssertionError(f"サムネイル・プレビューの生成が終わりません：{m}")
 
     def videos(self, **params) -> list[dict]:
         r = self.http.get("/api/videos", params=params)
