@@ -152,7 +152,3 @@ main { position: relative; flex: 1; min-height: 0; }
 @media (max-width: 860px) {
   .watch-body { grid-template-columns: 1fr; grid-template-rows: minmax(200px, 45vh) 1fr; }
 }
-
-.fatal { padding: 3em; line-height: 1.8; }
-.fatal h1 { font-size: 1.3em; }
-.fatal pre { white-space: pre-wrap; background: var(--panel); border: 1px solid var(--line); padding: 1em; border-radius: 6px; }
