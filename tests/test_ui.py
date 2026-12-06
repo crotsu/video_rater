@@ -407,6 +407,14 @@ def test_seek_keys_move_playback_position_only_outside_inputs(page):
     page.keyboard.press("v")
     assert abs(position() - 65) < 0.5
 
+    # G・B は5分．65秒の合成動画では端まで動く（F・V の30秒より遠くへ動くことで確かめる）
+    set_position(62.0)
+    page.keyboard.press("g")
+    assert position() == 0
+    set_position(2.0)
+    page.keyboard.press("b")
+    assert abs(position() - 65) < 0.5
+
     # メモや得点の入力中は文字として入り，再生位置は動かない
     set_position(32.0)
     memo = page.get_by_test_id("memo")

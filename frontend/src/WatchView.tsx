@@ -30,8 +30,8 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 // 再生位置を動かすキー（秒）．キーボード上の位置で判定するので，日本語入力中でも効く．
 const SEEK_KEYS: Record<string, number> = {
-  KeyA: -1, KeyS: -3, KeyD: -10, KeyF: -30,
-  KeyZ: 1, KeyX: 3, KeyC: 10, KeyV: 30,
+  KeyA: -1, KeyS: -3, KeyD: -10, KeyF: -30, KeyG: -300,
+  KeyZ: 1, KeyX: 3, KeyC: 10, KeyV: 30, KeyB: 300,
 };
 
 function isTyping(target: EventTarget | null): boolean {
@@ -269,7 +269,7 @@ export function WatchView(props: Props) {
             <span className="filename" title={detail.relative_path}>{detail.relative_path}</span>
           </div>
           <div className="player-keys" data-testid="player-keys">
-            キー操作（入力欄の外で）：戻る A 1秒・S 3秒・D 10秒・F 30秒／進む Z 1秒・X 3秒・C 10秒・V 30秒
+            キー操作（入力欄の外で）：戻る A 1秒・S 3秒・D 10秒・F 30秒・G 5分／進む Z 1秒・X 3秒・C 10秒・V 30秒・B 5分
           </div>
         </div>
         <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
