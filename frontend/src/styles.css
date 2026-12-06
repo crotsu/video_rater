@@ -132,6 +132,7 @@ main { position: relative; flex: 1; min-height: 0; }
 .rating .row > input[type="text"] { min-width: 0; }
 .rating input[type="range"] { flex: 1; min-width: 80px; accent-color: var(--accent); }
 .rating input[type="range"].unset { opacity: 0.4; }
+.rating .unrate { align-self: flex-start; margin-top: -6px; } /* スライダーのすぐ下に置く */
 .save-state { margin-right: auto; color: var(--muted); font-size: 12px; }
 
 /* ---- 管理・設定 ---- */

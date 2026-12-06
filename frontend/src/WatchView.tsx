@@ -331,10 +331,10 @@ export function WatchView(props: Props) {
                 className={form.score.trim() === "" ? "unset" : ""}
                 aria-label="得点スライダー"
                 onChange={(e) => update("score", e.target.value)} />
-              <button type="button" className="ghost" disabled={form.score === ""}
-                onClick={() => update("score", "")}>未採点に戻す</button>
             </div>
           </label>
+          <button type="button" className="ghost unrate" disabled={form.score === ""}
+            data-testid="unrate" onClick={() => update("score", "")}>未採点に戻す</button>
           <label className="grow">メモ
             <textarea value={form.memo} data-testid="memo"
               onChange={(e) => update("memo", e.target.value)} />

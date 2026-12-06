@@ -687,3 +687,20 @@ def test_arrow_keys_seek_right_after_opening(page, server):
     page.get_by_test_id("memo").click()
     page.keyboard.press("ArrowLeft")
     assert abs(position() - 32) < 0.05
+
+
+def test_unrate_button_is_below_the_slider(page, server):
+    """「未採点に戻す」は，得点のスライダーの下にある（issue 6）．"""
+    page.get_by_test_id("card").first.click()
+    page.get_by_test_id("file-name").wait_for()
+    slider = page.get_by_label("得点スライダー").bounding_box()
+    button = page.get_by_test_id("unrate")
+    box = button.bounding_box()
+    assert box["y"] >= slider["y"] + slider["height"]  # スライダーより下
+    memo = page.get_by_test_id("memo").bounding_box()
+    assert box["y"] + box["height"] <= memo["y"]  # メモより上
+    page.get_by_test_id("score").fill("77")
+    assert button.is_enabled()
+    button.click()
+    assert page.get_by_test_id("score").input_value() == ""
+    assert button.is_disabled()
