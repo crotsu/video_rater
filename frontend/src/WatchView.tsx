@@ -545,7 +545,7 @@ export function WatchView(props: Props) {
             </div>
           </div>
         <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); confirmScore(); void save(false); }}>
-          <label title={`${scoreMin}〜${scoreMax}．空欄は未採点`}><span data-testid="score-heading">得点</span>
+          <label className="kind-score" title={`${scoreMin}〜${scoreMax}．空欄は未採点`}><span className="side-heading" data-testid="score-heading">得点</span>
             <div className="row">
               <input type="number" className="score-input" min={scoreMin} max={scoreMax} step={1}
                 inputMode="numeric" placeholder="未採点" value={form.score} data-testid="score"
@@ -570,7 +570,7 @@ export function WatchView(props: Props) {
             onChange={(ids) => update("genreId", ids[0] ?? null)} onAdd={addGenre} />
           <LabelPicker title="名前" testid="name" labels={names} selected={form.nameIds}
             onChange={(ids) => update("nameIds", ids)} onAdd={addLabel("names", "nameIds")} />
-          <label>メモ
+          <label className="kind-memo"><span className="side-heading" data-testid="memo-heading">メモ</span>
             <textarea className="memo" rows={3} value={form.memo} data-testid="memo"
               onChange={(e) => update("memo", e.target.value, true)} onBlur={() => void save(false)} />
           </label>

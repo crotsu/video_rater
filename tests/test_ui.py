@@ -1076,3 +1076,35 @@ def test_delete_video_from_watch_view(page, server):
     page.get_by_test_id("back").click()
     page.wait_for_function(
         "() => document.querySelector('[data-testid=count]').innerText === '9 件'")
+
+
+def test_side_headings_are_easy_to_tell_apart(page, server):
+    """右の欄の見出しは同じ形で，色の帯と区切り線で見分けられる．選んだボタンは見出しと同じ色になる．"""
+    http = server["http"]
+    for kind, word in (("tags", "見分けタグ"), ("genres", "見分けジャンル"), ("names", "見分け名前")):
+        assert http.post(f"/api/{kind}", json={"name": word}).status_code == 200
+    page.reload()
+    page.wait_for_selector("[data-testid=card]")
+    page.get_by_test_id("card").first.click()
+    page.get_by_test_id("file-name").wait_for()
+    kinds = ("score", "tag", "genre", "name", "memo")
+    style = page.evaluate("""kinds => kinds.map(k => {
+        const h = document.querySelector(`[data-testid=${k}-heading]`);
+        const s = getComputedStyle(h);
+        return [h.innerText, s.fontSize, s.fontWeight, getComputedStyle(h, '::before').backgroundColor,
+                getComputedStyle(h.parentElement).borderTopWidth];
+    })""", list(kinds))
+    assert [s[0] for s in style] == ["得点", "タグ", "ジャンル", "名前", "メモ"]
+    assert len({(s[1], s[2]) for s in style}) == 1          # 大きさと太さは同じ
+    assert len({s[3] for s in style}) == 5                   # 帯の色は見出しごとに違う
+    assert [s[4] for s in style] == ["0px", "1px", "1px", "1px", "1px"]  # 2つ目からは区切り線
+    # 選んだボタンは，その見出しの帯と同じ色
+    for i, (kind, word) in enumerate((("tag", "見分けタグ"), ("genre", "見分けジャンル"), ("name", "見分け名前")), 1):
+        button = page.get_by_test_id(f"{kind}-toggle").filter(has_text=word)
+        button.click()
+        assert button.evaluate("b => getComputedStyle(b).backgroundColor") == style[i][3]
+    shot = os.environ.get("VR_SHOT")
+    if shot:
+        page.screenshot(path=shot)
+    for kind, word in (("tag", "見分けタグ"), ("genre", "見分けジャンル"), ("name", "見分け名前")):
+        page.get_by_test_id(f"{kind}-toggle").filter(has_text=word).click()

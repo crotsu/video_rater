@@ -146,6 +146,17 @@ main { position: relative; flex: 1; min-height: 0; }
 .rating input[type="range"] { flex: 1; min-width: 80px; accent-color: var(--accent); }
 .rating input[type="range"].unset { opacity: 0.4; }
 .rating .unrate { align-self: flex-start; margin-top: -6px; } /* スライダーのすぐ下に置く */
+/* 見出し（得点・タグ・ジャンル・名前・メモ）：同じ形にそろえ，色の帯と区切り線で見分けやすくする．
+   選んだボタンは，その見出しと同じ色になる */
+.rating .side-heading { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; color: var(--text); letter-spacing: 0.04em; }
+.rating .side-heading::before { content: ""; width: 4px; height: 14px; border-radius: 2px; background: var(--kind, var(--accent)); flex: none; }
+.rating .kind-score { --kind: #4f8cff; --kind-text: #ffffff; }
+.rating .kind-tag { --kind: #37b26c; --kind-text: #0d1512; }
+.rating .kind-genre { --kind: #e0a030; --kind-text: #17130a; }
+.rating .kind-name { --kind: #b48cf5; --kind-text: #15101f; }
+.rating .kind-memo { --kind: #9aa1ae; }
+.rating .kind-tag, .rating .kind-genre, .rating .kind-name, .rating .kind-memo { border-top: 1px solid var(--line); padding-top: 10px; }
+.rating .label-toggle.on { background: var(--kind, var(--accent)); border-color: var(--kind, var(--accent)); color: var(--kind-text, var(--accent-text)); font-weight: 600; }
 .save-state { margin-right: auto; color: var(--muted); font-size: 12px; }
 /* 削除は，ほかの操作から離して欄のいちばん下に置く */
 .rating .delete-video { align-self: flex-start; margin-top: auto; color: var(--danger); font-size: 12px; }
