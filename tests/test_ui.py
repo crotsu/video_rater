@@ -254,7 +254,9 @@ def test_a09_hover_plays_ten_sections_then_stops(page):
         "() => { const v = document.querySelector('[data-testid=player]');"
         " return {t: v.currentTime, duration: v.duration, controls: v.controls}; }")
     assert state["t"] < 1.5 and abs(state["duration"] - 65) < 0.5 and state["controls"]
-    assert page.get_by_test_id("score").input_value() == ""  # ホバーだけでは何も記録されない
+    # ホバーだけでは何も記録されない（欄の80は初めから入る既定の点で，保存はされていない）
+    assert page.get_by_test_id("score").input_value() == "80"
+    assert page.get_by_test_id("save-state").inner_text() == ""
 
 
 def test_scoring_flow_save_and_next_keeps_list_state(page, server):
@@ -329,7 +331,7 @@ def test_scoring_flow_save_and_next_keeps_list_state(page, server):
     assert (saved["score"], saved["memo"]) == (85, "一行目\n二行目：日本語のメモ")
     assert len(saved["tag_ids"]) == 2
     assert len(saved["name_ids"]) == 1
-    assert page.get_by_test_id("score").input_value() == ""  # 次の動画は未採点
+    assert page.get_by_test_id("score").input_value() == "80"  # 次の動画は未採点（既定の点が入る）
 
     # 最低点の60点も保存できる（未採点とは別）
     second_id = order[index + 1]
@@ -709,3 +711,44 @@ def test_unrate_button_is_below_the_slider(page, server):
     button.click()
     assert page.get_by_test_id("score").input_value() == ""
     assert button.is_disabled()
+
+
+def test_default_score_is_80(page, server):
+    """未採点の動画を開くと，得点の欄に初めから80が入っている（issue 8）．"""
+    http = server["http"]
+    ids = [v["video_id"] for v in http.get("/api/videos", params={"rated": "unrated"}).json()][:3]
+    page.get_by_test_id("filter-rated").select_option("unrated")
+    page.wait_for_function(
+        "id => document.querySelector('[data-testid=card]')?.dataset.videoId === id", arg=ids[0])
+    page.get_by_test_id("card").first.click()
+    score = page.get_by_test_id("score")
+    score.wait_for()
+    assert score.input_value() == "80"
+    assert page.get_by_label("得点スライダー").input_value() == "80"
+    # 入っているだけで，保存はされていない．そのまま次へ進んでも確認は出ず，未採点のまま
+    assert page.get_by_test_id("save-state").inner_text() == ""
+    page.get_by_test_id("skip").click()
+    page.wait_for_function("() => document.querySelector('.position').innerText.startsWith('2 /')")
+    assert page.get_by_test_id("dialog").count() == 0
+    assert http.get(f"/api/videos/{ids[0]}").json()["score"] is None
+
+    # 何も触らずに保存すると，80点で保存される
+    assert score.input_value() == "80"
+    page.get_by_test_id("save").click()
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=save-state]').innerText === '保存しました．'")
+    assert http.get(f"/api/videos/{ids[1]}").json()["score"] == 80
+
+    # 「未採点に戻す」で保存すると未採点になり，80は入り直さない
+    page.get_by_test_id("unrate").click()
+    page.get_by_test_id("save").click()
+    page.wait_for_function(
+        "id => fetch(`/api/videos/${id}`, {credentials: 'same-origin'})"
+        ".then(r => r.json()).then(d => d.score === null)", arg=ids[1])
+    assert score.input_value() == ""
+
+    # 採点済みの動画は，その点が出る
+    assert http.put(f"/api/videos/{ids[2]}/evaluation", json={"score": 95, "memo": ""}).status_code == 200
+    page.get_by_test_id("skip").click()
+    page.wait_for_function("() => document.querySelector('.position').innerText.startsWith('3 /')")
+    page.wait_for_function("() => document.querySelector('[data-testid=score]').value === '95'")

@@ -28,6 +28,9 @@ interface Form {
   memo: string;
 }
 
+// 未採点の動画を開いたときに，得点の欄へ初めから入れておく点
+const DEFAULT_SCORE = 80;
+
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 // 再生位置を動かすキー（秒）．キーボード上の位置で判定するので，日本語入力中でも効く．
@@ -76,6 +79,9 @@ export function WatchView(props: Props) {
   const [speed, setSpeed] = useState(1);
   const videoRef = useRef<HTMLVideoElement>(null);
   const titleBox = useRef<HTMLTextAreaElement>(null);
+  // 未採点の動画を開いて，既定の点を入れてある間は true．保存するまでDBは未採点のまま
+  const [prefilled, setPrefilled] = useState(false);
+  const defaultScore = String(Math.max(scoreMin, Math.min(scoreMax, DEFAULT_SCORE)));
   const title = form?.fileStem;
   // ファイル名の欄の高さを内容に合わせ，長い名前も全部見えるようにする
   useLayoutEffect(() => {
@@ -103,7 +109,8 @@ export function WatchView(props: Props) {
       (d) => {
         if (!current) return;
         setDetail(d);
-        setForm(toForm(d));
+        setPrefilled(d.score === null);
+        setForm(d.score === null ? { ...toForm(d), score: defaultScore } : toForm(d));
       },
       (e: Error) => current && setLoadError(e.message),
     );
@@ -114,11 +121,12 @@ export function WatchView(props: Props) {
 
   const dirty = useMemo(() => {
     if (!detail || !form) return false;
-    const base = toForm(detail);
+    // 初めから入れた既定の点は，利用者の変更として数えない（そのまま離れても確認を出さない）
+    const base = prefilled ? { ...toForm(detail), score: defaultScore } : toForm(detail);
     return base.fileStem !== form.fileStem || base.genreId !== form.genreId || base.tagIds.join(",") !== form.tagIds.join(",") ||
       base.nameIds.join(",") !== form.nameIds.join(",") ||
       base.score !== form.score.trim() || base.memo !== form.memo;
-  }, [detail, form]);
+  }, [detail, form, prefilled, defaultScore]);
 
   useEffect(() => {
     setDirty(dirty);
@@ -166,6 +174,7 @@ export function WatchView(props: Props) {
         genre_id: form.genreId, tag_ids: form.tagIds, name_ids: form.nameIds, score, memo: form.memo,
       });
       setDetail(saved);
+      setPrefilled(false);
       setForm(toForm(saved));
       setNotice("保存しました．");
       props.onSaved();
