@@ -288,6 +288,16 @@ export function WatchView(props: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing) return;
+      if (e.code === "Space" && (e.target === document.body || e.target === videoRef.current)) {
+        // 空白キーで再生・一時停止（プレーヤーにフォーカスがなくても効く）
+        const v = videoRef.current;
+        if (!v) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (v.paused) void v.play().catch(() => undefined);
+        else v.pause();
+        return;
+      }
       const delta = SEEK_KEYS[e.code];
       if (delta === undefined || isTyping(e.target)) return;
       // 得点の欄・スライダー・再生速度の選択にいるときの矢印キーは，その欄の操作に使う
@@ -302,6 +312,21 @@ export function WatchView(props: Props) {
     // プレーヤー自身の矢印キー操作（数秒の移動）より先に受け取る
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  // プレーヤーのシークバーや音量のバーを動かすと，ブラウザのプレーヤー内部にフォーカスが残り，
+  // そこではキー入力がページに届かない．動かし終えたらフォーカスを外して，ショートカットを効かせる
+  const releaseTimer = useRef<number | null>(null);
+  const releasePlayerFocus = useCallback(() => {
+    if (releaseTimer.current !== null) window.clearTimeout(releaseTimer.current);
+    releaseTimer.current = window.setTimeout(() => {
+      releaseTimer.current = null;
+      const video = videoRef.current;
+      if (video && document.activeElement === video) video.blur();
+    }, 200);
+  }, []);
+  useEffect(() => () => {
+    if (releaseTimer.current !== null) window.clearTimeout(releaseTimer.current);
   }, []);
 
   // 文字を打つ欄では，Esc で欄から抜ける（そのあとショートカットが効く）
@@ -390,6 +415,8 @@ export function WatchView(props: Props) {
               playsInline
               data-testid="player"
               onLoadedMetadata={(e) => { e.currentTarget.playbackRate = speed; }}
+              onSeeked={releasePlayerFocus}
+              onVolumeChange={releasePlayerFocus}
               onError={() => setPlayError(true)}
             />
           ) : (
@@ -421,7 +448,7 @@ export function WatchView(props: Props) {
             <span className="ext">{splitName(detail.relative_path)[1]}</span>
           </div>
           <div className="player-keys" data-testid="player-keys">
-            キー操作（メモなどの入力中は Esc で抜けてから）：戻る A 1秒・S 3秒・D 10秒・F 30秒・G 5分／進む Z 1秒・X 3秒・C 10秒・V 30秒・B 5分／← → で30秒
+            キー操作（メモなどの入力中は Esc で抜けてから）：戻る A 1秒・S 3秒・D 10秒・F 30秒・G 5分／進む Z 1秒・X 3秒・C 10秒・V 30秒・B 5分／← → で30秒／空白で再生・停止
           </div>
         </div>
         <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); confirmScore(); void save(false); }}>

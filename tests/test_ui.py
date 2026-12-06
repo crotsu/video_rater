@@ -812,3 +812,56 @@ def test_headings_are_short(page, server):
     text = page.locator(".rating").inner_text()
     for removed in ("複数選べます", "1つだけ", "空欄は未採点", "60〜100"):
         assert removed not in text
+
+
+def test_shortcuts_work_after_using_the_seek_bar(page, server):
+    """プレーヤーのシークバーを動かしたあとも，キー操作が効く．"""
+    page.get_by_test_id("search").fill("0_四色")
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=card]').length === 1")
+    page.get_by_test_id("card").first.click()
+    page.wait_for_function(
+        "() => { const v = document.querySelector('[data-testid=player]');"
+        " return v && v.readyState >= 2; }")
+    player = "document.querySelector('[data-testid=player]')"
+    page.evaluate(f"() => {player}.pause()")
+
+    def position() -> float:
+        return page.evaluate(f"() => {player}.currentTime")
+
+    # シークバー（プレーヤー下端の時間のバー）を，マウスで掴んで動かす
+    box = page.get_by_test_id("player").bounding_box()
+    y = box["y"] + box["height"] - 14
+    page.mouse.move(box["x"] + box["width"] * 0.3, y)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] * 0.5, y, steps=5)
+    page.mouse.up()
+    page.wait_for_timeout(600)
+    moved = position()
+    assert 5 < moved < 60  # バーで実際に位置が動いた
+
+    page.keyboard.press("z")
+    assert abs(position() - (moved + 1)) < 0.05
+    page.keyboard.press("a")
+    assert abs(position() - moved) < 0.05
+    page.keyboard.press("ArrowRight")
+    assert abs(position() - min(65, moved + 30)) < 0.5
+
+    # ゆっくり掴んで動かしても（途中でフォーカスが外れても），最後まで掴んだまま動かせる
+    page.mouse.move(box["x"] + box["width"] * 0.3, y)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] * 0.4, y, steps=3)
+    page.wait_for_timeout(700)
+    page.mouse.move(box["x"] + box["width"] * 0.7, y, steps=3)
+    page.mouse.up()
+    page.wait_for_timeout(600)
+    slow = position()
+    assert slow > 38  # 待ったあとの移動も反映されている
+    page.keyboard.press("s")
+    assert abs(position() - (slow - 3)) < 0.05
+
+    # 空白キーで再生・一時停止
+    assert page.evaluate(f"() => {player}.paused")
+    page.keyboard.press("Space")
+    page.wait_for_function(f"() => !{player}.paused")
+    page.keyboard.press("Space")
+    page.wait_for_function(f"() => {player}.paused")
