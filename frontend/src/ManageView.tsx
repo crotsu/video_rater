@@ -107,7 +107,7 @@ function SettingsForm({ state, onStateChanged }: Pick<Props, "state" | "onStateC
         </button>
       </div>
       <p className="muted small">
-        動画は読むだけで，移動・改名・削除はしません．サムネイルとプレビューは動画フォルダの外に作り，いつでも作り直せます．
+        動画の内容は読むだけで，移動と削除はしません．名前は，視聴画面で書き換えたときだけ変えます．サムネイルとプレビューは動画フォルダの外に作り，いつでも作り直せます．
         保存場所を変えると，作成済みのサムネイルとプレビューは新しい場所へ移します．
       </p>
     </section>

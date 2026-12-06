@@ -484,6 +484,10 @@ def test_manage_view_shows_counts_and_backup(page, server):
     page.get_by_test_id("manage").wait_for()
     assert page.get_by_test_id("count-total").inner_text() == "1005"
     assert "動画 1005 本" in page.get_by_test_id("scan-result").inner_text()
+    # 説明は実際の動作に合っている（名前は視聴画面で変えられる．issue 16）
+    text = page.get_by_test_id("manage").inner_text()
+    assert "移動と削除はしません" in text and "視聴画面で書き換えたときだけ" in text
+    assert "改名・削除はしません" not in text
     page.get_by_test_id("backup").click()
     page.get_by_test_id("manage-message").wait_for()
     assert "バックアップを作りました" in page.get_by_test_id("manage-message").inner_text()
