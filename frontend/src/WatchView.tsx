@@ -492,6 +492,22 @@ export function WatchView(props: Props) {
     <div className="view watch-view" data-testid="watch">
       <div className={sideHidden ? "watch-body wide" : "watch-body"}>
         <div className="player">
+          {/* ファイル名はプレーヤーの上に置く */}
+          <div className="file-name">
+            <textarea className="file-name-input" rows={1} value={form.fileStem} data-testid="file-name"
+              ref={titleBox} disabled={!present} aria-label="ファイル名"
+              title={present ? "ファイル名．書き換えて Enter を押すか欄の外をクリックすると，動画ファイルの名前が変わります" : "ファイルが見つからないので変えられません"}
+              onChange={(e) => update("fileStem", e.target.value.replace(/[\r\n]+/g, " "))}
+              onBlur={() => void save(true)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void save(true); }
+              }} />
+            <span className="ext">{splitName(detail.relative_path)[1]}</span>
+            {sideHidden && (
+              <button type="button" className="ghost side-toggle" data-testid="show-side"
+                title="右の欄を出す（Tab キー）" onClick={toggleSide}>欄を出す</button>
+            )}
+          </div>
           {present && !playError ? (
             <video
               key={videoId}
@@ -513,21 +529,6 @@ export function WatchView(props: Props) {
                 : `${statusLabel(detail.file_status)}：動画ファイルが見つかりません．保存済みの評価は保持されています．`}
             </div>
           )}
-          <div className="file-name">
-            <textarea className="file-name-input" rows={1} value={form.fileStem} data-testid="file-name"
-              ref={titleBox} disabled={!present} aria-label="ファイル名"
-              title={present ? "ファイル名．書き換えて Enter を押すか欄の外をクリックすると，動画ファイルの名前が変わります" : "ファイルが見つからないので変えられません"}
-              onChange={(e) => update("fileStem", e.target.value.replace(/[\r\n]+/g, " "))}
-              onBlur={() => void save(true)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void save(true); }
-              }} />
-            <span className="ext">{splitName(detail.relative_path)[1]}</span>
-            {sideHidden && (
-              <button type="button" className="ghost side-toggle" data-testid="show-side"
-                title="右の欄を出す（Tab キー）" onClick={toggleSide}>欄を出す</button>
-            )}
-          </div>
         </div>
         <div className="side" ref={sideRef} data-testid="side">
           <div className="side-top" data-testid="side-top">
@@ -535,7 +536,9 @@ export function WatchView(props: Props) {
             <div className="watch-nav">
               <button type="button" onClick={() => guarded(props.onBack)} data-testid="back">← 一覧へ戻る</button>
               <span className="position">{index >= 0 ? `${index + 1} / ${ids.length}` : ""}</span>
-              <button type="button" disabled={!previousId}
+              {/* ここで改行する．1行目は「一覧へ戻る」と位置，2行目は「前へ」「次へ」「隠す」 */}
+              <span className="nav-break" aria-hidden="true" />
+              <button type="button" disabled={!previousId} data-testid="previous"
                 onClick={() => previousId && guarded(() => props.onNavigate(previousId))}>前へ</button>
               <button type="button" disabled={!nextId} data-testid="skip"
                 title="次の動画へ（⌘/Ctrl + Enter なら，入っている点で確定して次へ）"

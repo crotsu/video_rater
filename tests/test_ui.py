@@ -581,7 +581,7 @@ def test_manage_view_deletes_labels(page, server):
 
 
 def test_file_name_is_edited_under_the_player(page, server):
-    """プレーヤーの下でファイル名を書き換えて保存する．長い名前も全部見える（issue 3）．"""
+    """プレーヤーの上の欄でファイル名を書き換えて保存する．長い名前も全部見える（issue 3．のちに下から上へ移した）．"""
     http = server["http"]
     video = http.get("/api/videos").json()[-1]
     old = video["relative_path"]
@@ -889,7 +889,9 @@ def test_watch_view_has_no_top_bar(page, server):
     page.get_by_test_id("player").wait_for()
     assert page.locator("header").count() == 0
     player = page.get_by_test_id("player").bounding_box()
-    assert player["y"] <= 10  # プレーヤーが画面の上端から始まる
+    name = page.get_by_test_id("file-name").bounding_box()
+    assert name["y"] <= 10  # 上の帯はなく，ファイル名が画面の上端から始まる
+    assert abs(player["y"] - (name["y"] + name["height"])) < 12  # そのすぐ下がプレーヤー
     side = page.get_by_test_id("side-top")
     box = side.bounding_box()
     assert box["x"] >= player["x"] + player["width"] and box["y"] <= 10  # 右の欄の上
@@ -911,7 +913,7 @@ def test_watch_view_has_no_top_bar(page, server):
 
 
 def test_playback_info_is_below_the_memo(page, server):
-    """再生速度・長さ・解像度・容量は，右の欄のメモの下にある．プレーヤーの下はファイル名だけ（issue 14）．"""
+    """再生速度・長さ・解像度・容量は，右の欄のメモの下にある．プレーヤーの下には何も置かない（issue 14．ファイル名はのちに上へ移した）．"""
     page.get_by_test_id("search").fill("0_四色")
     page.wait_for_function("() => document.querySelectorAll('[data-testid=card]').length === 1")
     page.get_by_test_id("card").first.click()
@@ -925,7 +927,8 @@ def test_playback_info_is_below_the_memo(page, server):
     assert "再生速度" in text and "1:05" in text and "320×180" in text and "kB" in text
     assert page.locator(".player .player-meta").count() == 0
     name = page.get_by_test_id("file-name").bounding_box()
-    assert abs(name["y"] - (player["y"] + player["height"])) < 12  # プレーヤーのすぐ下がファイル名
+    assert abs(player["y"] - (name["y"] + name["height"])) < 12  # ファイル名のすぐ下がプレーヤー
+    assert player["y"] + player["height"] >= 800 - 12  # プレーヤーは画面の下端まで
     assert page.evaluate(
         "() => { const s = document.querySelector('.side'); return s.scrollWidth <= s.clientWidth + 1; }")
     import os
@@ -1108,3 +1111,21 @@ def test_side_headings_are_easy_to_tell_apart(page, server):
         page.screenshot(path=shot)
     for kind, word in (("tag", "見分けタグ"), ("genre", "見分けジャンル"), ("name", "見分け名前")):
         page.get_by_test_id(f"{kind}-toggle").filter(has_text=word).click()
+
+
+def test_watch_nav_is_two_rows(page, server):
+    """右の欄の上：1行目に「一覧へ戻る」と位置，2行目に「前へ」「次へ」「隠す」．"""
+    page.get_by_test_id("card").nth(1).click()
+    page.get_by_test_id("file-name").wait_for()
+    top = lambda box: round(box.bounding_box()["y"] + box.bounding_box()["height"] / 2)  # noqa: E731
+    left = lambda box: box.bounding_box()["x"]  # noqa: E731
+    back, position = page.get_by_test_id("back"), page.locator(".position")
+    row2 = [page.get_by_test_id(t) for t in ("previous", "skip", "hide-side")]
+    assert abs(top(back) - top(position)) <= 3
+    assert len({top(b) for b in row2}) == 1 or max(top(b) for b in row2) - min(top(b) for b in row2) <= 3
+    assert top(row2[0]) > top(back) + 10                      # 2行目は1行目の下
+    assert [left(b) for b in row2] == sorted(left(b) for b in row2)  # 前へ，次へ，隠すの順
+    assert [b.inner_text() for b in row2] == ["前へ", "次へ", "隠す"]
+    shot = os.environ.get("VR_SHOT")
+    if shot:
+        page.screenshot(path=shot)
