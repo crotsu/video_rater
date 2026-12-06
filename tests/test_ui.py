@@ -649,3 +649,41 @@ def test_genre_is_picked_one_at_a_time(page, server):
     # あと片付け（ほかの試験のため）
     for genre_id in genres.values():
         assert http.delete(f"/api/genres/{genre_id}", params={"force": "true"}).status_code == 200
+
+
+def test_arrow_keys_seek_right_after_opening(page, server):
+    """一覧から開いた直後，どこもクリックしなくても ← → で30秒動く（issue 5）．"""
+    page.get_by_test_id("search").fill("0_四色")
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=card]').length === 1")
+    page.get_by_test_id("card").first.click()
+    page.wait_for_function(
+        "() => { const v = document.querySelector('[data-testid=player]');"
+        " return v && v.readyState >= 2; }")
+    player = "document.querySelector('[data-testid=player]')"
+
+    def position() -> float:
+        return page.evaluate(f"() => {player}.currentTime")
+
+    # 開いた直後．画面のどこも触っていない
+    page.evaluate(f"() => {{ {player}.pause(); {player}.currentTime = 2; }}")
+    page.keyboard.press("ArrowRight")
+    assert abs(position() - 32) < 0.05
+    page.keyboard.press("ArrowLeft")
+    assert abs(position() - 2) < 0.05
+
+    # プレーヤーにフォーカスがあっても，ちょうど30秒（プレーヤー自身の数秒移動と重ならない）
+    page.evaluate(f"() => {player}.focus()")
+    page.keyboard.press("ArrowRight")
+    assert abs(position() - 32) < 0.05
+    page.evaluate(f"() => {player}.pause()")
+
+    # 得点のスライダーでは得点が変わり，再生位置は動かない
+    slider = page.get_by_label("得点スライダー")
+    slider.focus()
+    page.keyboard.press("ArrowRight")
+    assert page.get_by_test_id("score").input_value() != ""
+    assert abs(position() - 32) < 0.05
+    # 文字の入力欄では，カーソルの移動に使う
+    page.get_by_test_id("memo").click()
+    page.keyboard.press("ArrowLeft")
+    assert abs(position() - 32) < 0.05

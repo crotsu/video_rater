@@ -34,6 +34,8 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const SEEK_KEYS: Record<string, number> = {
   KeyA: -1, KeyS: -3, KeyD: -10, KeyF: -30, KeyG: -300,
   KeyZ: 1, KeyX: 3, KeyC: 10, KeyV: 30, KeyB: 300,
+  // 矢印キー．プレーヤーにフォーカスがなくても（一覧から開いた直後でも）効く
+  ArrowLeft: -30, ArrowRight: 30,
 };
 
 function isTyping(target: EventTarget | null): boolean {
@@ -202,14 +204,18 @@ export function WatchView(props: Props) {
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing) return;
       const delta = SEEK_KEYS[e.code];
       if (delta === undefined || isTyping(e.target)) return;
+      // 得点のスライダーにいるときの矢印キーは，得点の増減に使う
+      if (e.code.startsWith("Arrow") && e.target instanceof HTMLInputElement) return;
       const video = videoRef.current;
       if (!video) return;
       e.preventDefault();
+      e.stopPropagation();
       const end = Number.isFinite(video.duration) ? video.duration : Infinity;
       video.currentTime = Math.max(0, Math.min(end, video.currentTime + delta));
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // プレーヤー自身の矢印キー操作（数秒の移動）より先に受け取る
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   const addLabel = (kind: "tags" | "names", field: "tagIds" | "nameIds") => async (name: string) => {
@@ -305,7 +311,7 @@ export function WatchView(props: Props) {
             <span className="ext">{splitName(detail.relative_path)[1]}</span>
           </div>
           <div className="player-keys" data-testid="player-keys">
-            キー操作（入力欄の外で）：戻る A 1秒・S 3秒・D 10秒・F 30秒・G 5分／進む Z 1秒・X 3秒・C 10秒・V 30秒・B 5分
+            キー操作（入力欄の外で）：戻る A 1秒・S 3秒・D 10秒・F 30秒・G 5分／進む Z 1秒・X 3秒・C 10秒・V 30秒・B 5分／← → で30秒
           </div>
         </div>
         <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
