@@ -552,3 +552,17 @@ def test_long_titles_are_shown(page, server):
     assert fit["fits"] and fit["rows"] > 40  # 折り返して全部見えている
     name = page.locator(".player-meta .filename")
     assert name.evaluate("e => e.scrollWidth <= e.clientWidth + 1")  # 切れていない
+
+
+def test_player_takes_most_of_the_width(page, server):
+    """視聴画面：右の欄は狭く，プレーヤーが幅の大半を占める（issue 1）．"""
+    page.get_by_test_id("card").first.click()
+    page.get_by_test_id("player").wait_for()
+    size = page.evaluate(
+        "() => ({player: document.querySelector('.player').clientWidth,"
+        " side: document.querySelector('.rating').offsetWidth, all: window.innerWidth})")
+    assert size["side"] <= 262
+    assert size["player"] >= size["all"] - 262 - 40
+    # 右の欄の中身が横にはみ出していない
+    assert page.evaluate(
+        "() => { const r = document.querySelector('.rating'); return r.scrollWidth <= r.clientWidth; }")
