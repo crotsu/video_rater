@@ -752,3 +752,14 @@ def test_default_score_is_80(page, server):
     page.get_by_test_id("skip").click()
     page.wait_for_function("() => document.querySelector('.position').innerText.startsWith('3 /')")
     page.wait_for_function("() => document.querySelector('[data-testid=score]').value === '95'")
+
+
+def test_headings_are_short(page, server):
+    """採点欄の見出しは「名前」「ジャンル」「タグ」「得点」だけ（issue 9）．"""
+    page.get_by_test_id("card").first.click()
+    page.get_by_test_id("file-name").wait_for()
+    got = [page.get_by_test_id(f"{k}-heading").inner_text() for k in ("name", "genre", "tag", "score")]
+    assert got == ["名前", "ジャンル", "タグ", "得点"]
+    text = page.locator(".rating").inner_text()
+    for removed in ("複数選べます", "1つだけ", "空欄は未採点", "60〜100"):
+        assert removed not in text

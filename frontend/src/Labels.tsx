@@ -33,8 +33,9 @@ export function LabelPicker(props: {
 
   return (
     <>
-      <div className="field" role="group" aria-label={title}>
-        <span>{title}{props.single ? "（1つだけ．もう一度押すと外れます）" : "（複数選べます．押すたびに付け外し）"}</span>
+      <div className="field" role="group" aria-label={title}
+        title={props.single ? "1つだけ選べます．もう一度押すと外れます" : "複数選べます．押すたびに付け外しします"}>
+        <span data-testid={`${testid}-heading`}>{title}</span>
         <div className="label-picker" data-testid={`${testid}s`}>
           {labels.map((l) => {
             const on = selected.includes(l.id);

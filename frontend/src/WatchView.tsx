@@ -335,7 +335,7 @@ export function WatchView(props: Props) {
             onChange={(ids) => update("genreId", ids[0] ?? null)} onAdd={addGenre} />
           <LabelPicker title="タグ" testid="tag" labels={tags} selected={form.tagIds}
             onChange={(ids) => update("tagIds", ids)} onAdd={addLabel("tags", "tagIds")} />
-          <label>得点（{scoreMin}〜{scoreMax}．空欄は未採点）
+          <label title={`${scoreMin}〜${scoreMax}．空欄は未採点`}><span data-testid="score-heading">得点</span>
             <div className="row">
               <input type="number" className="score-input" min={scoreMin} max={scoreMax} step={1}
                 inputMode="numeric" placeholder="未採点" value={form.score} data-testid="score"
