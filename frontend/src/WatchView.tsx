@@ -19,7 +19,7 @@ interface Props {
 }
 
 interface Form {
-  title: string;
+  fileStem: string; // ファイル名のうち，拡張子を除いた部分
   genreIds: number[]; // 昇順
   nameIds: number[]; // 昇順
   score: string; // 空文字は未採点
@@ -42,9 +42,15 @@ function isTyping(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement && target.type !== "range";
 }
 
+// ファイル名を，変えられる部分と拡張子（「.mp4」など）に分ける
+function splitName(name: string): [string, string] {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+}
+
 function toForm(d: VideoDetail): Form {
   return {
-    title: d.title,
+    fileStem: splitName(d.relative_path)[0],
     genreIds: [...d.genre_ids].sort((a, b) => a - b),
     nameIds: [...d.name_ids].sort((a, b) => a - b),
     score: d.score === null ? "" : String(d.score),
@@ -65,8 +71,8 @@ export function WatchView(props: Props) {
   const [speed, setSpeed] = useState(1);
   const videoRef = useRef<HTMLVideoElement>(null);
   const titleBox = useRef<HTMLTextAreaElement>(null);
-  const title = form?.title;
-  // タイトル欄の高さを内容に合わせ，長いファイル名も全部見えるようにする
+  const title = form?.fileStem;
+  // ファイル名の欄の高さを内容に合わせ，長い名前も全部見えるようにする
   useLayoutEffect(() => {
     const fit = () => {
       const box = titleBox.current;
@@ -104,7 +110,7 @@ export function WatchView(props: Props) {
   const dirty = useMemo(() => {
     if (!detail || !form) return false;
     const base = toForm(detail);
-    return base.title !== form.title || base.genreIds.join(",") !== form.genreIds.join(",") ||
+    return base.fileStem !== form.fileStem || base.genreIds.join(",") !== form.genreIds.join(",") ||
       base.nameIds.join(",") !== form.nameIds.join(",") ||
       base.score !== form.score.trim() || base.memo !== form.memo;
   }, [detail, form]);
@@ -138,15 +144,19 @@ export function WatchView(props: Props) {
       }
       score = Number(text);
     }
-    if (form.title.trim() === "") {
-      setSaveError("タイトルを入力してください．");
+    if (form.fileStem.trim() === "") {
+      setSaveError("ファイル名を入力してください．");
       return false;
     }
     setSaving(true);
     setSaveError(null);
     try {
+      if (detail && form.fileStem !== splitName(detail.relative_path)[0]) {
+        // 先に動画ファイルの名前を変える．失敗したら評価も保存せず，入力を残す
+        setDetail(await api.renameFile(videoId, form.fileStem));
+      }
       const saved = await api.saveEvaluation(videoId, {
-        title: form.title, genre_ids: form.genreIds, name_ids: form.nameIds, score, memo: form.memo,
+        genre_ids: form.genreIds, name_ids: form.nameIds, score, memo: form.memo,
       });
       setDetail(saved);
       setForm(toForm(saved));
@@ -160,7 +170,7 @@ export function WatchView(props: Props) {
     } finally {
       setSaving(false);
     }
-  }, [form, saving, scoreMin, scoreMax, videoId, props.onSaved]);
+  }, [form, detail, saving, scoreMin, scoreMax, videoId, props.onSaved]);
 
   const saveAndNext = useCallback(async () => {
     if (!(await save())) return;
@@ -266,19 +276,22 @@ export function WatchView(props: Props) {
             <span>{formatDuration(detail.duration_seconds)}</span>
             {detail.width && detail.height && <span>{detail.width}×{detail.height}</span>}
             <span>{formatBytes(detail.size_bytes)}</span>
-            <span className="filename" title={detail.relative_path}>{detail.relative_path}</span>
+          </div>
+          <div className="file-name">
+            <textarea className="file-name-input" rows={1} value={form.fileStem} data-testid="file-name"
+              ref={titleBox} disabled={!present} aria-label="ファイル名"
+              title={present ? "ファイル名．書き換えて保存すると，動画ファイルの名前が変わります" : "ファイルが見つからないので変えられません"}
+              onChange={(e) => update("fileStem", e.target.value.replace(/[\r\n]+/g, " "))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void save(); }
+              }} />
+            <span className="ext">{splitName(detail.relative_path)[1]}</span>
           </div>
           <div className="player-keys" data-testid="player-keys">
             キー操作（入力欄の外で）：戻る A 1秒・S 3秒・D 10秒・F 30秒・G 5分／進む Z 1秒・X 3秒・C 10秒・V 30秒・B 5分
           </div>
         </div>
         <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
-          <label>タイトル（表示名．ファイル名は変わりません）
-            <textarea className="title-input" rows={1} value={form.title} data-testid="title"
-              ref={titleBox}
-              onChange={(e) => update("title", e.target.value.replace(/[\r\n]+/g, " "))}
-              onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) e.preventDefault(); }} />
-          </label>
           <LabelPicker title="名前" testid="name" labels={names} selected={form.nameIds}
             onChange={(ids) => update("nameIds", ids)} onAdd={addLabel("names", "nameIds")} />
           <LabelPicker title="ジャンル" testid="genre" labels={genres} selected={form.genreIds}

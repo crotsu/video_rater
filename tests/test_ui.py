@@ -421,7 +421,7 @@ def test_seek_keys_move_playback_position_only_outside_inputs(page):
     memo.click()
     page.keyboard.type("asdfzxcv")
     assert memo.input_value().endswith("asdfzxcv")
-    page.get_by_test_id("title").click()
+    page.get_by_test_id("file-name").click()
     page.keyboard.press("v")
     assert abs(position() - 32.0) < 0.05
 
@@ -528,38 +528,59 @@ def test_manage_view_deletes_labels(page, server):
     assert http.get(f"/api/videos/{video}").json()["name_ids"] == []
 
 
-def test_long_titles_are_shown(page, server):
-    """一覧のタイトルは3行まで，視聴画面のタイトルとファイル名は全部見える．"""
+def test_file_name_is_edited_under_the_player(page, server):
+    """プレーヤーの下でファイル名を書き換えて保存する．長い名前も全部見える（issue 3）．"""
     http = server["http"]
-    video = http.get("/api/videos").json()[0]["video_id"]
-    long = "とても長いタイトル" * 12
-    assert http.put(f"/api/videos/{video}/evaluation",
-                    json={"title": long, "memo": "長い"}).status_code == 200
-    page.reload()
-    page.get_by_test_id("search").fill("とても長いタイトル")
-    card = page.locator(".card", has_text="とても長いタイトル").first
-    card.wait_for()
-    size = card.locator(".title").evaluate(
-        "e => ({h: e.clientHeight, line: parseFloat(getComputedStyle(e).lineHeight)})")
-    assert abs(size["h"] - 3 * size["line"]) < 2  # 欄は3行分
-    lines = card.locator(".title").evaluate(
-        "e => { const r = document.createRange(); r.selectNodeContents(e);"
-        " const box = e.getBoundingClientRect();"  # 欄の中に見えている行だけを数える
-        " return new Set([...r.getClientRects()].filter(b => b.bottom <= box.bottom + 1)"
-        ".map(b => Math.round(b.top))).size; }")
-    assert lines == 3  # 文字が実際に3行に折り返している
-    other = page.evaluate(
-        "() => { const c = document.querySelector('.card'); const i = c.querySelector('.info');"
-        " return i.scrollHeight <= i.clientHeight + 1; }")
-    assert other  # 得点などの行が欄からはみ出していない
-    card.click()
-    box = page.get_by_test_id("title")
+    video = http.get("/api/videos").json()[-1]
+    old = video["relative_path"]
+    stem, ext = old.rsplit(".", 1)
+    long = "とても長いなまえ" * 8
+    page.get_by_test_id("search").fill(video["title"])
+    page.wait_for_function(
+        "id => document.querySelector(`[data-video-id='${id}']`) !== null", arg=video["video_id"])
+    page.locator(f"[data-video-id='{video['video_id']}']").click()
+    box = page.get_by_test_id("file-name")
     box.wait_for()
-    assert box.input_value() == long
-    fit = box.evaluate("e => ({fits: e.scrollHeight <= e.clientHeight + 2, rows: e.clientHeight})")
-    assert fit["fits"] and fit["rows"] > 40  # 折り返して全部見えている
-    name = page.locator(".player-meta .filename")
-    assert name.evaluate("e => e.scrollWidth <= e.clientWidth + 1")  # 切れていない
+    assert box.input_value() == stem
+    assert page.locator(".file-name .ext").inner_text() == "." + ext
+    assert page.get_by_test_id("title").count() == 0  # 右の欄のタイトルはなくなった
+    try:
+        box.fill(long)
+        assert "未保存" in page.get_by_test_id("save-state").inner_text()
+        box.press("Enter")
+        page.wait_for_function(
+            "() => document.querySelector('[data-testid=save-state]').innerText.includes('保存しました')")
+        saved = http.get(f"/api/videos/{video['video_id']}").json()
+        assert saved["relative_path"] == f"{long}.{ext}" and saved["title"] == long
+        assert box.evaluate("e => e.scrollHeight <= e.clientHeight + 2")  # 全部見えている
+        # 使えない名前は保存されず，入力は残る
+        box.fill("だめ/な名前")
+        box.press("Enter")
+        page.get_by_test_id("save-error").wait_for()
+        assert box.input_value() == "だめ/な名前"
+        assert http.get(f"/api/videos/{video['video_id']}").json()["relative_path"] == f"{long}.{ext}"
+
+        # 一覧のタイトルは3行まで
+        page.get_by_test_id("back").click()
+        page.get_by_test_id("dialog-confirm").click()  # 未保存の変更を捨てる
+        page.get_by_test_id("search").fill("とても長いなまえ")
+        card = page.locator(".card", has_text="とても長いなまえ").first
+        card.wait_for()
+        size = card.locator(".title").evaluate(
+            "e => ({h: e.clientHeight, line: parseFloat(getComputedStyle(e).lineHeight)})")
+        assert abs(size["h"] - 3 * size["line"]) < 2  # 欄は3行分
+        lines = card.locator(".title").evaluate(
+            "e => { const r = document.createRange(); r.selectNodeContents(e);"
+            " const box = e.getBoundingClientRect();"  # 欄の中に見えている行だけを数える
+            " return new Set([...r.getClientRects()].filter(b => b.bottom <= box.bottom + 1)"
+            ".map(b => Math.round(b.top))).size; }")
+        assert lines == 3  # 文字が実際に3行に折り返している
+        assert page.evaluate(
+            "() => { const i = document.querySelector('.card .info');"
+            " return i.scrollHeight <= i.clientHeight + 1; }")  # 得点などの行がはみ出していない
+    finally:
+        assert http.put(f"/api/videos/{video['video_id']}/file-name",
+                        json={"name": stem}).status_code == 200  # ほかの試験のために戻す
 
 
 def test_player_takes_most_of_the_width(page, server):

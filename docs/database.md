@@ -39,7 +39,7 @@
 |---|---|---|
 | video_id | TEXT，主キー | 変わらない識別子（UUID文字列）．評価はこのIDに結び付く |
 | relative_path | TEXT，必須 | 動画フォルダを起点とする相対パス．詳細は下記 |
-| title | TEXT，必須 | 表示タイトル．初期値は拡張子を除いたファイル名．編集しても実ファイル名は変わらない |
+| title | TEXT，必須 | 表示タイトル．初期値は拡張子を除いたファイル名．アプリの視聴画面でファイル名を変えると，relative_path と一緒に新しい名前になる |
 | duration_seconds | REAL | 再生時間（秒）．取得できなければ NULL |
 | width，height | INTEGER | 表示上の解像度（回転を反映）．取得できなければ NULL |
 | size_bytes | INTEGER | ファイルサイズ |

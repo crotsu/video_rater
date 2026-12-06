@@ -119,13 +119,14 @@ main { position: relative; flex: 1; min-height: 0; }
 .player-meta { display: flex; flex-wrap: wrap; row-gap: 4px; gap: 14px; align-items: center; color: var(--muted); font-size: 12px; flex: none; }
 .player-keys { color: var(--muted); font-size: 12px; flex: none; }
 .player-meta label { display: flex; gap: 6px; align-items: center; }
-.player-meta .filename { flex-basis: 100%; overflow-wrap: anywhere; user-select: text; }
+.file-name { display: flex; gap: 6px; align-items: flex-end; flex: none; }
+.file-name-input { flex: 1; min-width: 0; resize: none; overflow: hidden; line-height: 1.4; overflow-wrap: anywhere; font-weight: 600; }
+.file-name .ext { color: var(--muted); padding-bottom: 7px; }
 .rating { display: flex; flex-direction: column; gap: 12px; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; overflow-y: auto; }
 .rating label, .panel label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 12px; }
 .rating label > *, .panel label > * { color: var(--text); font-size: 14px; }
 .rating label.grow { flex: 1; min-height: 140px; }
 .rating textarea { flex: 1; resize: none; line-height: 1.6; }
-.rating textarea.title-input { flex: none; overflow: hidden; line-height: 1.4; overflow-wrap: anywhere; }
 .score-input { width: 76px; font-size: 20px !important; font-weight: 700; text-align: center; }
 .rating .row { flex-wrap: wrap; }
 .rating .row > input[type="text"] { min-width: 0; }

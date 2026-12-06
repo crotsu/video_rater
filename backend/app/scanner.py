@@ -1,6 +1,7 @@
-"""動画フォルダの走査・再走査，欠損検知，再対応付け．
+"""動画フォルダの走査・再走査，欠損検知，再対応付け，ファイル名の変更．
 
-動画原本は読むだけで，移動・改名・削除はしない．
+動画原本の内容は読むだけで，移動・削除はしない．名前だけは，利用者が画面で
+指示したときに `rename_file` で変える（2026年12月6日に利用者の指示で追加）．
 """
 
 from __future__ import annotations
@@ -31,6 +32,10 @@ class FolderUnavailable(Exception):
 
 
 class RelinkError(Exception):
+    pass
+
+
+class RenameError(Exception):
     pass
 
 
@@ -357,3 +362,80 @@ def relink(conn: sqlite3.Connection, lost_id: str, target_id: str) -> None:
             (target["relative_path"], target["duration_seconds"],
              target["width"], target["height"], target["size_bytes"],
              target["mtime_ns"], target["content_hash"], now, lost_id))
+
+
+_NAME_MAX_BYTES = 255  # 多くのファイルシステムでの，名前1つの上限
+
+
+def clean_stem(stem: str) -> str:
+    """利用者が入力した名前（拡張子を除く部分）を検証して，NFCで返す．"""
+    stem = nfc(stem).strip()
+    if not stem:
+        raise RenameError("ファイル名を入力してください．")
+    if stem.startswith("."):
+        raise RenameError("ファイル名の先頭に「.」は使えません．")
+    if any(c in "/\\:" or ord(c) < 32 or ord(c) == 127 for c in stem):
+        raise RenameError("ファイル名に「/」「\\」「:」や改行は使えません．")
+    return stem
+
+
+def rename_file(conn: sqlite3.Connection, video_dir: str | Path,
+                video_id: str, stem: str) -> None:
+    """動画ファイルの名前を変え，DBの相対パスとタイトルを合わせる．
+
+    拡張子と置き場所は変えない．既にあるファイルは上書きしない．
+    DBを更新できなかったときは，ファイルの名前を元に戻す．
+    """
+    row = conn.execute(
+        "SELECT relative_path, file_status FROM videos WHERE video_id=?",
+        (video_id,)).fetchone()
+    if row is None:
+        raise RenameError("動画が見つかりません．")
+    if row["file_status"] != "present":
+        raise RenameError("ファイルの所在が分からないので，名前を変えられません．")
+    source = resolve_path(video_dir, row["relative_path"])
+    if source is None:
+        raise RenameError("動画ファイルが見つかりません．再走査してください．")
+    stem = clean_stem(stem)
+    new_name = stem + source.suffix
+    if len(unicodedata.normalize("NFD", new_name).encode()) > _NAME_MAX_BYTES:
+        raise RenameError("ファイル名が長すぎます．")
+    now = now_iso()
+    if new_name == row["relative_path"]:
+        with conn:  # 名前は同じ．タイトルだけ合わせる
+            conn.execute("UPDATE videos SET title=?, updated_at=? WHERE video_id=?",
+                         (stem, now, video_id))
+        return
+    target = source.with_name(new_name)
+    try:
+        others = [n for n in os.listdir(source.parent) if n != source.name]
+    except OSError as exc:
+        raise RenameError("動画フォルダを参照できません．") from exc
+    # 表記（NFC/NFD）や大文字小文字だけが違う名前も，同じ名前として扱う
+    taken = {nfc(n).casefold() for n in others}
+    if nfc(new_name).casefold() in taken or (
+            os.path.lexists(target) and not os.path.samefile(source, target)):
+        raise RenameError("同じ名前のファイルが既にあります．")
+    if conn.execute(
+            "SELECT 1 FROM videos WHERE relative_path=? AND file_status='present'"
+            " AND video_id<>?", (new_name, video_id)).fetchone():
+        raise RenameError("同じ名前の動画が既に登録されています．")
+    try:
+        os.rename(source, target)
+    except OSError as exc:
+        raise RenameError(
+            "ファイルの名前を変えられませんでした（書き込みできない場所か，"
+            "使えない文字が含まれています）．") from exc
+    try:
+        st = os.stat(target, follow_symlinks=False)
+        with conn:
+            conn.execute(
+                "UPDATE videos SET relative_path=?, title=?, size_bytes=?, mtime_ns=?,"
+                " updated_at=? WHERE video_id=?",
+                (new_name, stem, st.st_size, st.st_mtime_ns, now, video_id))
+    except Exception:
+        try:
+            os.rename(target, source)  # DBと食い違わないよう，名前を元に戻す
+        except OSError:
+            pass
+        raise

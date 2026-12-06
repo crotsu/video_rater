@@ -174,6 +174,10 @@ class GenreIn(BaseModel):
     name: str = Field(max_length=100)
 
 
+class FileNameIn(BaseModel):
+    name: str = Field(max_length=500)  # 拡張子を除いた新しい名前
+
+
 class RelinkIn(BaseModel):
     target_video_id: str
 
@@ -654,6 +658,19 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
                             (title, now, video_id))
             except sqlite3.IntegrityError as exc:
                 raise HTTPException(400, "保存できない値です（ジャンル，名前，または得点）．") from exc
+            return _detail(conn, video_id)
+
+    @app.put("/api/videos/{video_id}/file-name")
+    def put_file_name(video_id: str, body: FileNameIn):
+        """動画ファイルの名前を変える（拡張子と置き場所はそのまま）．"""
+        with database() as conn:
+            with rt.lock:  # 走査と同時に動かさない（走査が別の動画として登録し直すのを防ぐ）
+                if rt.scan["running"]:
+                    raise HTTPException(409, "走査中は名前を変えられません．終わってからやり直してください．")
+                try:
+                    scanner.rename_file(conn, rt.config.video_dir, video_id, body.name)
+                except scanner.RenameError as exc:
+                    raise HTTPException(409, str(exc)) from exc
             return _detail(conn, video_id)
 
     @app.get("/api/videos/{video_id}/relink-candidates")

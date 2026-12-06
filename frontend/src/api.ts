@@ -106,7 +106,7 @@ export interface Candidate {
 }
 
 export interface EvaluationInput {
-  title: string;
+  title?: string;
   genre_ids: number[];
   name_ids: number[];
   score: number | null;
@@ -166,6 +166,9 @@ export const api = {
   video: (id: string) => request<VideoDetail>("GET", `/api/videos/${encodeURIComponent(id)}`),
   saveEvaluation: (id: string, body: EvaluationInput) =>
     request<VideoDetail>("PUT", `/api/videos/${encodeURIComponent(id)}/evaluation`, body),
+  // 動画ファイルの名前を変える．name は拡張子を除いた部分
+  renameFile: (id: string, name: string) =>
+    request<VideoDetail>("PUT", `/api/videos/${encodeURIComponent(id)}/file-name`, { name }),
   genres: labelApi("genres", "genre_id"),
   names: labelApi("names", "name_id"),
   applySettings: (video_dir: string, db_path: string, create_db: boolean, cache_dir: string) =>

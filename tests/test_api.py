@@ -284,3 +284,56 @@ def test_names_work_like_genres(make_client, library, tmp_path):
     again.scan()
     kept = again.http.get(f"/api/videos/{one['video_id']}").json()
     assert kept["file_status"] == "missing" and kept["name_ids"] == [b["name_id"]]
+
+
+def test_rename_file(client, library):
+    """ファイル名の変更：動画IDと評価を保ったまま，実際のファイルの名前が変わる．"""
+    video = client.by_title("短い")
+    vid = video["video_id"]
+    put(client, vid, score=80, memo="覚え書き")
+    before = (library / "短い.mp4").read_bytes()
+
+    def rename(name: str, target: str = vid):
+        return client.http.put(f"/api/videos/{target}/file-name", json={"name": name})
+
+    r = rename("  改名した短編  ")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert (d["video_id"], d["relative_path"], d["title"]) == (vid, "改名した短編.mp4", "改名した短編")
+    assert (d["score"], d["memo"], d["file_status"]) == (80, "覚え書き", "present")
+    assert not (library / "短い.mp4").exists()
+    assert (library / "改名した短編.mp4").read_bytes() == before  # 内容は同じ
+    assert client.http.get(f"/media/video/{vid}").status_code == 200
+
+    # 再走査しても，別の動画として登録し直されない
+    result = client.scan()["scan"]["result"]
+    assert (result["added"], result["missing"], result["unchanged"]) == (0, 0, 5)
+    assert client.by_title("改名した短編")["video_id"] == vid
+
+    # 既にあるファイルは上書きしない（登録済みの動画，未登録のファイル，大文字小文字だけの違い）
+    names = sorted(p.name for p in library.iterdir())
+    (library / "まだ走査していない.mp4").write_bytes(b"x")
+    for taken in ("四色", "まだ走査していない", "OTHER"):
+        r = rename(taken)
+        assert r.status_code == 409 and "既に" in r.json()["detail"], taken
+    (library / "まだ走査していない.mp4").unlink()
+    assert sorted(p.name for p in library.iterdir()) == names
+    assert (library / "四色.mp4").stat().st_size > 1000
+
+    # 使えない名前
+    for bad in ("", "   ", ".隠す", "a/b", "a\\b", "a:b", "改\n行", "長" * 90):
+        assert rename(bad).status_code == 409, bad
+    assert client.http.get(f"/api/videos/{vid}").json()["relative_path"] == "改名した短編.mp4"
+
+    # 大文字小文字だけを変える，同じ名前にする，はできる
+    other = client.by_title("other")["video_id"]
+    assert rename("Other", other).json()["relative_path"] == "Other.mp4"
+    assert "Other.mp4" in {p.name for p in library.iterdir()}
+    assert rename("Other", other).status_code == 200
+
+    # 所在不明の動画は変えられない
+    (library / "改名した短編.mp4").unlink()
+    client.scan()
+    assert client.http.get(f"/api/videos/{vid}").json()["file_status"] == "missing"
+    assert rename("もう一度").status_code == 409
+    assert rename("x", "no-such-id").status_code == 409
