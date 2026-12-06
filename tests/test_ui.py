@@ -422,15 +422,55 @@ def test_seek_keys_move_playback_position_only_outside_inputs(page):
     page.keyboard.press("b")
     assert abs(position() - 65) < 0.5
 
-    # メモや得点の入力中は文字として入り，再生位置は動かない
+    # メモの入力中は文字として入り，再生位置は動かない
     set_position(32.0)
     memo = page.get_by_test_id("memo")
     memo.click()
     page.keyboard.type("asdfzxcv")
     assert memo.input_value().endswith("asdfzxcv")
-    page.get_by_test_id("file-name").click()
-    page.keyboard.press("v")
     assert abs(position() - 32.0) < 0.05
+    # Esc でメモから抜けると，すぐ効く
+    page.keyboard.press("Escape")
+    assert page.evaluate("() => document.activeElement === document.body")
+    page.keyboard.press("z")
+    assert abs(position() - 33.0) < 0.05
+
+    # ファイル名の欄でも文字として入る．Esc で書きかけを捨てて抜ける（改名しない）
+    set_position(32.0)
+    name = page.get_by_test_id("file-name")
+    original = name.input_value()
+    name.click()
+    page.keyboard.press("v")
+    assert name.input_value() != original and abs(position() - 32.0) < 0.05
+    page.keyboard.press("Escape")
+    assert name.input_value() == original
+    assert page.evaluate("() => document.activeElement === document.body")
+
+    # 得点の数字の欄と再生速度の選択では，英字のキーが効く（欄の値は変わらない）
+    score = page.get_by_test_id("score")
+    before = score.input_value()
+    score.click()
+    page.keyboard.press("v")
+    assert abs(position() - 62.0) < 0.05 and score.input_value() == before
+    page.keyboard.press("f")
+    assert abs(position() - 32.0) < 0.05
+    speed = page.locator(".player-meta select")
+    speed.focus()
+    page.keyboard.press("c")
+    assert abs(position() - 42.0) < 0.05 and speed.input_value() == "1"
+    page.keyboard.press("d")
+    assert abs(position() - 32.0) < 0.05
+
+    # 追加欄：文字として入る．Esc で欄が閉じて，効くようになる
+    page.get_by_test_id("open-new-tag").click()
+    page.keyboard.type("zx")
+    assert page.get_by_test_id("new-tag").input_value() == "zx"
+    assert abs(position() - 32.0) < 0.05
+    page.keyboard.press("Escape")
+    assert page.get_by_test_id("new-tag").count() == 0
+    page.keyboard.press("x")
+    assert abs(position() - 35.0) < 0.05
+    set_position(32.0)
 
     # 修飾キー付きは対象外（⌘/Ctrl+S は保存のまま）
     page.locator("body").click(position={"x": 5, "y": 5})

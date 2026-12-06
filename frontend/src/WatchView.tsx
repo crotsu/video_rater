@@ -46,12 +46,17 @@ const SEEK_KEYS: Record<string, number> = {
   ArrowLeft: -30, ArrowRight: 30,
 };
 
+// 文字を打つ欄（メモ，ファイル名，追加欄）にいるか．ここでは英字のキーは文字として入る．
+// 得点の数字の欄，スライダー，再生速度の選択，ボタンでは英字を打たないので，ショートカットを有効にする
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
-  // スライダーやボタンでは文字を打たないので，ショートカットを有効にする
-  return target instanceof HTMLInputElement && target.type !== "range";
+  if (target.isContentEditable || target instanceof HTMLTextAreaElement) return true;
+  return target instanceof HTMLInputElement && target.type !== "range" && target.type !== "number";
+}
+
+// 矢印キーを自分で使う欄（数字の増減，スライダー，選択肢の切り替え）にいるか
+function usesArrows(target: EventTarget | null): boolean {
+  return target instanceof HTMLInputElement || target instanceof HTMLSelectElement;
 }
 
 // ファイル名を，変えられる部分と拡張子（「.mp4」など）に分ける
@@ -285,8 +290,8 @@ export function WatchView(props: Props) {
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing) return;
       const delta = SEEK_KEYS[e.code];
       if (delta === undefined || isTyping(e.target)) return;
-      // 得点のスライダーにいるときの矢印キーは，得点の増減に使う
-      if (e.code.startsWith("Arrow") && e.target instanceof HTMLInputElement) return;
+      // 得点の欄・スライダー・再生速度の選択にいるときの矢印キーは，その欄の操作に使う
+      if (e.code.startsWith("Arrow") && usesArrows(e.target)) return;
       const video = videoRef.current;
       if (!video) return;
       e.preventDefault();
@@ -297,6 +302,27 @@ export function WatchView(props: Props) {
     // プレーヤー自身の矢印キー操作（数秒の移動）より先に受け取る
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  // 文字を打つ欄では，Esc で欄から抜ける（そのあとショートカットが効く）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+      const el = e.target;
+      if (!(el instanceof HTMLElement) || !(isTyping(el) || usesArrows(el))) return;
+      if (el === titleBox.current) {
+        // ファイル名は，書きかけを捨てて元の名前に戻す（Esc では改名しない）
+        const f = formRef.current;
+        const b = baseRef.current;
+        if (f && b) {
+          formRef.current = { ...f, fileStem: b.fileStem };
+          setForm(formRef.current);
+        }
+      }
+      el.blur(); // メモなどは，抜けるときに保存される
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   const addLabel = (kind: "tags" | "names", field: "tagIds" | "nameIds") => async (name: string) => {
@@ -395,7 +421,7 @@ export function WatchView(props: Props) {
             <span className="ext">{splitName(detail.relative_path)[1]}</span>
           </div>
           <div className="player-keys" data-testid="player-keys">
-            キー操作（入力欄の外で）：戻る A 1秒・S 3秒・D 10秒・F 30秒・G 5分／進む Z 1秒・X 3秒・C 10秒・V 30秒・B 5分／← → で30秒
+            キー操作（メモなどの入力中は Esc で抜けてから）：戻る A 1秒・S 3秒・D 10秒・F 30秒・G 5分／進む Z 1秒・X 3秒・C 10秒・V 30秒・B 5分／← → で30秒
           </div>
         </div>
         <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); confirmScore(); void save(false); }}>

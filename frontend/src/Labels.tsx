@@ -58,7 +58,12 @@ export function LabelPicker(props: {
           <input type="text" value={text} placeholder={`新しい${title}`} autoFocus
             data-testid={`new-${testid}`}
             onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void add(); } }} />
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Enter") { e.preventDefault(); void add(); }
+              // Esc で追加をやめて欄を閉じる（そのあと再生位置のショートカットが効く）
+              if (e.key === "Escape") { e.preventDefault(); setText(null); }
+            }} />
           <button type="button" onClick={() => void add()} data-testid={`add-${testid}`}>追加</button>
         </div>
       )}
