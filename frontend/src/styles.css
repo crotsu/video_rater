@@ -122,6 +122,10 @@ main { position: relative; flex: 1; min-height: 0; }
 .watch-nav { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; flex: none; flex-basis: 100%; }
 .watch-nav .position { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .watch-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 8px; } /* 右の欄を狭くして，プレーヤーを広く取る */
+/* 右の欄を隠している間は，プレーヤーを横幅いっぱいにする．欄は消さずに隠すだけ（入力は残る） */
+.watch-body.wide { grid-template-columns: minmax(0, 1fr); }
+.watch-body.wide .side { display: none; }
+.side-toggle { padding: 3px 8px; font-size: 12px; flex: none; }
 .player { display: flex; flex-direction: column; min-height: 0; gap: 6px; }
 .player video { flex: 1; min-height: 0; width: 100%; background: #000; border-radius: 8px; }
 .player-message { flex: 1; display: grid; place-items: center; text-align: center; padding: 24px; background: #000; border-radius: 8px; color: var(--muted); }

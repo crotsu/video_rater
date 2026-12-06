@@ -927,3 +927,59 @@ def test_playback_info_is_below_the_memo(page, server):
     import os
     if os.environ.get("VR_SHOT"):
         page.screenshot(path=os.environ["VR_SHOT"])
+
+
+def test_tab_key_hides_the_side_panel(page, server):
+    """Tab キーで右の欄を出し入れする．隠すとプレーヤーが横幅いっぱいになる（issue 15）．"""
+    http = server["http"]
+    page.get_by_test_id("search").fill("0_四色")
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=card]').length === 1")
+    page.get_by_test_id("card").first.click()
+    page.get_by_test_id("player").wait_for()
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=player]').readyState >= 2")
+    player = "document.querySelector('[data-testid=player]')"
+    page.evaluate(f"() => {player}.pause()")
+    video_id = page.evaluate(f"() => {player}.src").split("/media/video/")[1].split("?")[0]
+    width = lambda: page.get_by_test_id("player").bounding_box()["width"]  # noqa: E731
+    window = page.evaluate("() => window.innerWidth")
+    side = page.get_by_test_id("side")
+    try:
+        shown = width()
+        assert side.is_visible() and shown < window - 200
+
+        # メモを書いている途中で Tab：欄が隠れ，書いた内容は保存される
+        memo = page.get_by_test_id("memo")
+        memo.fill("隠す前に書いたメモ")
+        page.keyboard.press("Tab")
+        page.wait_for_function("() => document.querySelector('[data-testid=side]').offsetWidth === 0")
+        assert width() > window - 30  # 横幅いっぱい
+        page.wait_for_function(
+            "id => fetch(`/api/videos/${id}`).then(r => r.json()).then(d => d.memo === '隠す前に書いたメモ')",
+            arg=video_id)
+
+        # 隠している間も，再生位置のキー操作は効く
+        page.evaluate(f"() => {{ {player}.currentTime = 10; }}")
+        page.keyboard.press("c")
+        assert abs(page.evaluate(f"() => {player}.currentTime") - 20) < 0.05
+
+        # 再読み込みしても，別の動画を開いても，隠したまま
+        page.reload()
+        page.get_by_test_id("search").fill("0_四色")
+        page.wait_for_function("() => document.querySelectorAll('[data-testid=card]').length === 1")
+        page.get_by_test_id("card").first.click()
+        page.get_by_test_id("player").wait_for()
+        assert not side.is_visible()
+
+        # Tab でも，ボタンでも戻せる．入力は残っている
+        page.keyboard.press("Tab")
+        page.wait_for_function("() => document.querySelector('[data-testid=side]').offsetWidth > 0")
+        assert abs(width() - shown) < 2
+        assert page.get_by_test_id("memo").input_value() == "隠す前に書いたメモ"
+        page.get_by_test_id("hide-side").click()
+        assert not side.is_visible()
+        page.get_by_test_id("show-side").click()
+        assert side.is_visible()
+    finally:
+        page.evaluate("() => window.localStorage.removeItem('videorank.sideHidden')")
+        http.put(f"/api/videos/{video_id}/evaluation", json={"memo": ""})

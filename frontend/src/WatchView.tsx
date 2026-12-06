@@ -38,6 +38,16 @@ const DEFAULT_SCORE = 80;
 const AUTOSAVE_QUICK = 300;
 const AUTOSAVE_TYPING = 900;
 
+// 右の欄を隠しているか．動画や画面を移っても，ブラウザを閉じても覚えておく（この端末の中だけ）
+const SIDE_KEY = "videorank.sideHidden";
+function loadSideHidden(): boolean {
+  try {
+    return window.localStorage.getItem(SIDE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 // 再生位置を動かすキー（秒）．キーボード上の位置で判定するので，日本語入力中でも効く．
@@ -97,6 +107,8 @@ export function WatchView(props: Props) {
   const [saving, setSaving] = useState(false);
   const [playError, setPlayError] = useState(false);
   const [speed, setSpeed] = useState(1);
+  const [sideHidden, setSideHidden] = useState(loadSideHidden);
+  const sideRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const titleBox = useRef<HTMLTextAreaElement>(null);
   const formRef = useRef(form);
@@ -316,6 +328,33 @@ export function WatchView(props: Props) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
+  // 右の欄を出し入れする．隠すと，プレーヤーが横幅いっぱいになる
+  const toggleSide = useCallback(() => {
+    setSideHidden((hidden) => {
+      const next = !hidden;
+      try {
+        window.localStorage.setItem(SIDE_KEY, next ? "1" : "0");
+      } catch {
+        /* 覚えておけなくても，その場の切り替えはできる */
+      }
+      // 欄の中にカーソルがあれば外す（メモなどは，ここで保存される）
+      const active = document.activeElement;
+      if (next && active instanceof HTMLElement && sideRef.current?.contains(active)) active.blur();
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Tab だけで切り替える（Shift+Tab などは，ブラウザのフォーカス移動のまま）
+      if (e.key !== "Tab" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      if (document.querySelector("[role=dialog]")) return; // 確認の表示中は，ボタン間の移動に使う
+      e.preventDefault();
+      toggleSide();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [toggleSide]);
+
   // プレーヤーのシークバーや音量のバーを動かすと，ブラウザのプレーヤー内部にフォーカスが残り，
   // そこではキー入力がページに届かない．動かし終えたらフォーカスを外して，ショートカットを効かせる
   const releaseTimer = useRef<number | null>(null);
@@ -404,7 +443,7 @@ export function WatchView(props: Props) {
 
   return (
     <div className="view watch-view" data-testid="watch">
-      <div className="watch-body">
+      <div className={sideHidden ? "watch-body wide" : "watch-body"}>
         <div className="player">
           {present && !playError ? (
             <video
@@ -437,9 +476,13 @@ export function WatchView(props: Props) {
                 if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void save(true); }
               }} />
             <span className="ext">{splitName(detail.relative_path)[1]}</span>
+            {sideHidden && (
+              <button type="button" className="ghost side-toggle" data-testid="show-side"
+                title="右の欄を出す（Tab キー）" onClick={toggleSide}>欄を出す</button>
+            )}
           </div>
         </div>
-        <div className="side">
+        <div className="side" ref={sideRef} data-testid="side">
           <div className="side-top" data-testid="side-top">
             {props.top}
             <div className="watch-nav">
@@ -450,6 +493,8 @@ export function WatchView(props: Props) {
               <button type="button" disabled={!nextId} data-testid="skip"
                 title="次の動画へ（⌘/Ctrl + Enter なら，入っている点で確定して次へ）"
                 onClick={goNext}>次へ</button>
+              <button type="button" className="ghost side-toggle" data-testid="hide-side"
+                title="この欄を隠して，映像を横幅いっぱいにする（Tab キー）" onClick={toggleSide}>隠す</button>
             </div>
           </div>
         <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); confirmScore(); void save(false); }}>
