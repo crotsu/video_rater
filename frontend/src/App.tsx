@@ -154,6 +154,13 @@ export function App() {
             onNavigate={(id) => setView({ name: "watch", id, ids: current.ids })}
             onBack={() => setView({ name: "list" })}
             onSaved={() => { bump(); void refreshState(); void refreshTags(); }}
+            onDeleted={(nextId) => {
+              // 消した動画を並びから外して，次の動画へ進む（なければ一覧へ戻る）
+              bump(); void refreshState(); void refreshTags();
+              const rest = current.ids.filter((x) => x !== current.id);
+              setView(nextId ? { name: "watch", id: nextId, ids: rest } : { name: "list" });
+            }}
+            ask={setQuestion}
             onTagsChanged={refreshTags}
             setDirty={setDirty}
             guarded={guarded}

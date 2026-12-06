@@ -173,6 +173,9 @@ export const api = {
   // 動画ファイルの名前を変える．name は拡張子を除いた部分
   renameFile: (id: string, name: string) =>
     request<VideoDetail>("PUT", `/api/videos/${encodeURIComponent(id)}/file-name`, { name }),
+  // 動画ファイルをゴミ箱へ移し，登録と評価を消す
+  deleteVideo: (id: string) =>
+    request<{ deleted: boolean }>("DELETE", `/api/videos/${encodeURIComponent(id)}`),
   genres: labelApi("genres", "genre_id"),
   tags: labelApi("tags", "tag_id"),
   names: labelApi("names", "name_id"),

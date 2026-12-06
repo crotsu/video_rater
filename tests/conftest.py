@@ -22,6 +22,17 @@ BASE_URL = f"http://127.0.0.1:{PORT}"
 HEADERS = {"X-Requested-With": "VideoRank"}
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _trash_dir(tmp_path_factory):
+    """削除の試験で，合成動画を利用者のゴミ箱に入れない．一時フォルダへ移させる．"""
+    import os
+
+    folder = tmp_path_factory.mktemp("trash")
+    os.environ["VIDEORANK_TRASH_DIR"] = str(folder)
+    yield folder
+    os.environ.pop("VIDEORANK_TRASH_DIR", None)
+
+
 @pytest.fixture(scope="session")
 def sources(tmp_path_factory) -> dict[str, Path]:
     """合成動画の原型．各試験はここから複製して使う．"""

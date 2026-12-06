@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { api, formatBytes, formatDuration, statusLabel } from "./api";
 import type { ReactNode } from "react";
 import type { Tag, Label, VideoDetail } from "./api";
+import type { Ask } from "./App";
 import { LabelPicker } from "./Labels";
 
 interface Props {
@@ -15,6 +16,8 @@ interface Props {
   onNavigate: (id: string) => void;
   onBack: () => void;
   onSaved: () => void;
+  onDeleted: (nextId: string | null) => void; // 動画を削除したあと．nextId は次に開く動画（なければ一覧へ）
+  ask: Ask; // 確認の問い合わせ
   onTagsChanged: () => Promise<void>;
   setDirty: (dirty: boolean) => void;
   guarded: (action: () => void) => void; // 未保存の変更を保存してから実行する（保存できなければ確認する）
@@ -188,6 +191,7 @@ export function WatchView(props: Props) {
     const b = baseRef.current;
     const d = detailRef.current;
     if (!f || !b || !d || d.video_id !== videoId) return true;
+    if (deleting.current === videoId) return true; // 削除する動画は保存しない
     const renaming = withName && f.fileStem !== b.fileStem;
     const changed = !sameEvaluation(f, b);
     if (!renaming && !changed) return true;
@@ -275,6 +279,39 @@ export function WatchView(props: Props) {
   };
   const confirmScoreRef = useRef(confirmScore);
   confirmScoreRef.current = confirmScore;
+
+  // この動画をゴミ箱へ移し，評価も消す．確かめてから行う．終わったら次の動画へ進む
+  const deleting = useRef<string | null>(null);
+  const removeVideo = () => {
+    const d = detailRef.current;
+    if (!d) return;
+    const rated = d.score !== null || d.memo !== "" || d.genre_id !== null ||
+      d.tag_ids.length > 0 || d.name_ids.length > 0;
+    props.ask({
+      title: "この動画を削除しますか？",
+      message: `「${d.relative_path}」をゴミ箱へ移します．` +
+        (rated ? "付けた得点，タグ，ジャンル，名前，メモも消えます．" : "") +
+        "ファイルはゴミ箱から戻せますが，評価は戻せません．",
+      confirm: "削除する",
+      onConfirm: async () => {
+        await queue.current; // 保存の途中なら，終わるのを待つ
+        deleting.current = videoId;
+        setSaving(true);
+        setSaveError(null);
+        try {
+          await api.deleteVideo(videoId);
+        } catch (e) {
+          deleting.current = null;
+          setSaveError(`削除できませんでした．${(e as Error).message}`);
+          return;
+        } finally {
+          setSaving(false);
+        }
+        setDirty(false);
+        props.onDeleted(nextId ?? previousId);
+      },
+    });
+  };
 
   const goNext = useCallback(() => {
     if (nextId) guarded(() => props.onNavigate(nextId));
@@ -553,6 +590,9 @@ export function WatchView(props: Props) {
               {saving ? "保存中…" : saveError ? "" : dirty ? "未保存の変更があります" : notice ?? ""}
             </span>
           </div>
+          <button type="button" className="ghost delete-video" data-testid="delete-video"
+            title="動画ファイルをゴミ箱へ移し，評価も消します" disabled={saving}
+            onClick={removeVideo}>この動画を削除…</button>
         </form>
         </div>
       </div>

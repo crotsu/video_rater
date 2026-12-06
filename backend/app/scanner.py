@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import unicodedata
@@ -33,6 +34,10 @@ class FolderUnavailable(Exception):
 
 class RelinkError(Exception):
     pass
+
+
+class TrashError(Exception):
+    """動画をゴミ箱へ移せない（利用者に示す文言を持つ）．"""
 
 
 class RenameError(Exception):
@@ -440,3 +445,55 @@ def rename_file(conn: sqlite3.Connection, video_dir: str | Path,
         except OSError:
             pass
         raise
+
+
+_TRASH_COMMAND = "/usr/bin/trash"  # macOS に付属．Finder のゴミ箱へ移す
+
+
+def _move_to_trash(path: Path) -> None:
+    """ファイルをゴミ箱へ移す．完全には消さない．
+
+    環境変数 VIDEORANK_TRASH_DIR があれば，そのフォルダへ移す（自動試験用．
+    試験で作った合成動画を，利用者のゴミ箱に入れないため）．
+    """
+    override = os.environ.get("VIDEORANK_TRASH_DIR")
+    try:
+        if override:
+            folder = Path(override)
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / path.name
+            n = 1
+            while os.path.lexists(target):  # 既にあるものは上書きしない
+                target = folder / f"{path.stem} {n}{path.suffix}"
+                n += 1
+            shutil.move(str(path), str(target))
+        else:
+            if not os.access(_TRASH_COMMAND, os.X_OK):
+                raise TrashError("この環境では，ゴミ箱へ移す機能を使えません．Finder で削除してから再走査してください．")
+            done = subprocess.run([_TRASH_COMMAND, str(path)], capture_output=True, timeout=60)
+            if done.returncode != 0:
+                raise TrashError("ゴミ箱へ移せませんでした（書き込みできない場所の可能性があります）．")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise TrashError("ゴミ箱へ移せませんでした．") from exc
+    if os.path.lexists(path):
+        raise TrashError("ゴミ箱へ移せませんでした．")
+
+
+def trash_file(conn: sqlite3.Connection, video_dir: str | Path, video_id: str) -> None:
+    """動画ファイルをゴミ箱へ移し，その動画の登録と評価を消す．
+
+    利用者が視聴画面で指示して確認したときだけ呼ぶ．ファイルを先に移し，
+    移せなかったときは登録も評価も変えない．ファイルが既にない動画は，登録と評価だけを消す．
+    """
+    row = conn.execute(
+        "SELECT relative_path, file_status FROM videos WHERE video_id=?",
+        (video_id,)).fetchone()
+    if row is None:
+        raise TrashError("動画が見つかりません．")
+    if row["file_status"] == "present":
+        source = resolve_path(video_dir, row["relative_path"])
+        if source is None:
+            raise TrashError("動画ファイルが見つかりません．再走査してください．")
+        _move_to_trash(source)
+    with conn:  # 評価，タグ，名前，再生位置は，登録と一緒に消える（ON DELETE CASCADE）
+        conn.execute("DELETE FROM videos WHERE video_id=?", (video_id,))

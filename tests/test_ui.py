@@ -486,7 +486,7 @@ def test_manage_view_shows_counts_and_backup(page, server):
     assert "動画 1005 本" in page.get_by_test_id("scan-result").inner_text()
     # 説明は実際の動作に合っている（名前は視聴画面で変えられる．issue 16）
     text = page.get_by_test_id("manage").inner_text()
-    assert "移動と削除はしません" in text and "視聴画面で書き換えたときだけ" in text
+    assert "移動はしません" in text and "視聴画面で指示したときだけ" in text and "ゴミ箱" in text
     assert "改名・削除はしません" not in text
     page.get_by_test_id("backup").click()
     page.get_by_test_id("manage-message").wait_for()
@@ -1021,3 +1021,58 @@ def test_side_panel_order(page, server):
     tops = [page.get_by_test_id(t).bounding_box()["y"] for t in (
         "score-heading", "unrate", "tag-heading", "genre-heading", "name-heading", "memo")]
     assert tops == sorted(tops) and len(set(tops)) == len(tops)
+
+
+def test_delete_video_from_watch_view(page, server):
+    """視聴画面の「この動画を削除」：確かめてからゴミ箱へ移し，次の動画へ進む（issue 17）．
+
+    登録の本数が減るので，この試験はファイルの最後に置く．
+    """
+    http = server["http"]
+    page.get_by_test_id("search").fill("動画_099")
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=count]').innerText === '10 件'")
+    ids = [c.get_attribute("data-video-id") for c in page.get_by_test_id("card").all()]
+    first, second = ids[0], ids[1]
+    name = http.get(f"/api/videos/{first}").json()["relative_path"]
+    page.get_by_test_id("card").first.click()
+    page.get_by_test_id("file-name").wait_for()
+    assert page.locator(".position").inner_text() == "1 / 10"
+
+    # 右の欄のいちばん下にある．メモや保存状態より下
+    button = page.get_by_test_id("delete-video")
+    assert button.bounding_box()["y"] > page.get_by_test_id("memo").bounding_box()["y"]
+    assert button.bounding_box()["y"] >= page.get_by_test_id("save-state").bounding_box()["y"]
+
+    # 評価のない動画：やめれば何も変わらない
+    button.click()
+    dialog = page.get_by_test_id("dialog")
+    text = dialog.inner_text()
+    assert name in text and "ゴミ箱" in text and "メモも消えます" not in text
+    page.get_by_test_id("dialog-cancel").click()
+    assert http.get(f"/api/videos/{first}").status_code == 200
+
+    # 評価を付けると，それも消えることを知らせる
+    page.get_by_test_id("memo").fill("架空のメモ")
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=save-state]').innerText.includes('保存しました')")
+    button.click()
+    assert "メモも消えます" in dialog.inner_text()
+    page.get_by_test_id("dialog-confirm").click()
+
+    # 次の動画へ進み，並びから消した動画が外れる
+    page.wait_for_function("() => document.querySelector('.position').innerText === '1 / 9'")
+    page.wait_for_function(
+        "name => document.querySelector('[data-testid=file-name]').value !== name.replace(/\\.mp4$/, '')",
+        arg=name)
+    assert http.get(f"/api/videos/{first}").status_code == 404
+    assert http.get(f"/api/videos/{second}").status_code == 200
+    assert page.get_by_test_id("save-error").count() == 0
+    assert http.get("/api/state").json()["counts"]["total"] == 1004
+    trash = os.environ["VIDEORANK_TRASH_DIR"]
+    assert os.path.isfile(os.path.join(trash, name))
+
+    # 一覧へ戻ると，消した動画はない
+    page.get_by_test_id("back").click()
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=count]').innerText === '9 件'")

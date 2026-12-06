@@ -418,3 +418,55 @@ def test_score_range_is_60_to_100(client, tmp_path):
     kept = client.http.get(f"/api/videos/{two['video_id']}").json()
     assert (kept["score"], kept["memo"]) == (40, "メモだけ足す")
     assert put(client, two["video_id"], score=None, memo="").status_code == 200  # 未採点には戻せる
+
+
+def test_delete_video_moves_file_to_trash(client, library, _trash_dir):
+    """削除：ファイルはゴミ箱へ移り（完全には消さない），登録，評価，サムネイルが消える（issue 17）．"""
+    video = client.by_title("短い")
+    vid = video["video_id"]
+    tag = client.http.post("/api/tags", json={"name": "消す試験"}).json()
+    put(client, vid, score=80, memo="覚え書き", tag_ids=[tag["tag_id"]])
+    before = (library / "短い.mp4").read_bytes()
+    others = sorted(p.name for p in library.iterdir() if p.name != "短い.mp4")
+
+    r = client.http.delete(f"/api/videos/{vid}")
+    assert r.status_code == 200, r.text
+    assert not (library / "短い.mp4").exists()
+    assert (_trash_dir / "短い.mp4").read_bytes() == before  # 内容はそのまま，ゴミ箱にある
+    assert sorted(p.name for p in library.iterdir()) == others  # ほかの動画は変わらない
+    assert client.http.get(f"/api/videos/{vid}").status_code == 404
+    assert client.http.get(f"/media/video/{vid}").status_code == 404
+    assert vid not in [v["video_id"] for v in client.videos(status="all")]
+    # タグそのものは残り，付いている本数だけが減る
+    assert [t["video_count"] for t in client.http.get("/api/tags").json()
+            if t["tag_id"] == tag["tag_id"]] == [0]
+    # 再走査しても，所在不明として残らない
+    result = client.scan()["scan"]["result"]
+    assert (result["added"], result["missing"], result["unchanged"]) == (0, 0, 4)
+
+    # ない動画は消せない．同じ名前を続けて消しても，ゴミ箱の中身を上書きしない
+    assert client.http.delete(f"/api/videos/{vid}").status_code == 409
+    (library / "短い.mp4").write_bytes(before + b"x")
+    again = next(v for v in client.scan() and client.videos(status="all") if v["title"] == "短い")
+    assert client.http.delete(f"/api/videos/{again['video_id']}").status_code == 200
+    assert (_trash_dir / "短い.mp4").read_bytes() == before
+    assert (_trash_dir / "短い 1.mp4").read_bytes() == before + b"x"
+
+
+def test_delete_video_keeps_everything_when_trash_fails(client, library, monkeypatch):
+    """ゴミ箱へ移せなかったときは，ファイルも登録も評価も変えない．"""
+    from app import scanner
+
+    video = client.by_title("四色")
+    put(client, video["video_id"], score=90, memo="残る")
+
+    def fail(path):
+        raise scanner.TrashError("ゴミ箱へ移せませんでした．")
+
+    monkeypatch.setattr(scanner, "_move_to_trash", fail)
+    r = client.http.delete(f"/api/videos/{video['video_id']}")
+    assert r.status_code == 409 and "ゴミ箱" in r.json()["detail"]
+    assert (library / "四色.mp4").exists()
+    d = client.http.get(f"/api/videos/{video['video_id']}").json()
+    assert (d["score"], d["memo"], d["file_status"]) == (90, "残る", "present")
+

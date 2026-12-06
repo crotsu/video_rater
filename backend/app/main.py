@@ -695,6 +695,20 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
                     raise HTTPException(409, str(exc)) from exc
             return _detail(conn, video_id)
 
+    @app.delete("/api/videos/{video_id}")
+    def delete_video(video_id: str):
+        """動画ファイルをゴミ箱へ移し，登録，評価，サムネイル，プレビューを消す．"""
+        with database() as conn:
+            with rt.lock:  # 走査と同時に動かさない
+                if rt.scan["running"]:
+                    raise HTTPException(409, "走査中は削除できません．終わってからやり直してください．")
+                try:
+                    scanner.trash_file(conn, rt.config.video_dir, video_id)
+                except scanner.TrashError as exc:
+                    raise HTTPException(409, str(exc)) from exc
+        rt.cache.remove(video_id)
+        return {"deleted": True}
+
     @app.get("/api/videos/{video_id}/relink-candidates")
     def get_relink_candidates(video_id: str):
         with database() as conn:
