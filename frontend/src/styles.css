@@ -121,16 +121,18 @@ main { position: relative; flex: 1; min-height: 0; }
 .side-top .chip { padding: 1px 7px; font-size: 11px; }
 .watch-nav { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; flex: none; flex-basis: 100%; }
 .watch-nav .position { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
-.watch-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 10px; } /* 右の欄を狭くして，プレーヤーを広く取る */
+.watch-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 8px; } /* 右の欄を狭くして，プレーヤーを広く取る */
 .player { display: flex; flex-direction: column; min-height: 0; gap: 6px; }
 .player video { flex: 1; min-height: 0; width: 100%; background: #000; border-radius: 8px; }
 .player-message { flex: 1; display: grid; place-items: center; text-align: center; padding: 24px; background: #000; border-radius: 8px; color: var(--muted); }
-.player-meta { display: flex; flex-wrap: wrap; row-gap: 4px; gap: 14px; align-items: center; color: var(--muted); font-size: 12px; flex: none; }
-.player-meta label { display: flex; gap: 6px; align-items: center; }
+.player-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; color: var(--muted); font-size: 12px; flex: none; }
+.rating .player-meta label { flex-direction: row; display: flex; gap: 6px; align-items: center; flex-basis: 100%; }
+.rating .player-meta label > * { font-size: 12px; }
+.rating .player-meta select { padding: 2px 6px; }
 .file-name { display: flex; gap: 6px; align-items: flex-end; flex: none; }
 .file-name-input { flex: 1; min-width: 0; resize: none; overflow: hidden; line-height: 1.4; overflow-wrap: anywhere; font-weight: 600; }
 .file-name .ext { color: var(--muted); padding-bottom: 7px; }
-.rating { display: flex; flex-direction: column; gap: 12px; min-height: 0; flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; overflow-y: auto; }
+.rating { display: flex; flex-direction: column; gap: 12px; min-height: 0; flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; overflow-y: auto; }
 .rating label, .panel label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 12px; }
 .rating label > *, .panel label > * { color: var(--text); font-size: 14px; }
 .rating textarea.memo { resize: vertical; line-height: 1.5; height: 4.9em; min-height: 3.2em; } /* 3行分．必要なら下端を掴んで広げる */

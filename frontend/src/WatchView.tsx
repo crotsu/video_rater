@@ -427,16 +427,6 @@ export function WatchView(props: Props) {
                 : `${statusLabel(detail.file_status)}：動画ファイルが見つかりません．保存済みの評価は保持されています．`}
             </div>
           )}
-          <div className="player-meta">
-            <label>再生速度
-              <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
-                {SPEEDS.map((s) => <option key={s} value={s}>{s}倍</option>)}
-              </select>
-            </label>
-            <span>{formatDuration(detail.duration_seconds)}</span>
-            {detail.width && detail.height && <span>{detail.width}×{detail.height}</span>}
-            <span>{formatBytes(detail.size_bytes)}</span>
-          </div>
           <div className="file-name">
             <textarea className="file-name-input" rows={1} value={form.fileStem} data-testid="file-name"
               ref={titleBox} disabled={!present} aria-label="ファイル名"
@@ -492,6 +482,16 @@ export function WatchView(props: Props) {
             <textarea className="memo" rows={3} value={form.memo} data-testid="memo"
               onChange={(e) => update("memo", e.target.value, true)} onBlur={() => void save(false)} />
           </label>
+          <div className="player-meta">
+            <label>再生速度
+              <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+                {SPEEDS.map((s) => <option key={s} value={s}>{s}倍</option>)}
+              </select>
+            </label>
+            <span>{formatDuration(detail.duration_seconds)}</span>
+            {detail.width && detail.height && <span>{detail.width}×{detail.height}</span>}
+            <span>{formatBytes(detail.size_bytes)}</span>
+          </div>
           {saveError && <div className="banner error" data-testid="save-error">{saveError}</div>}
           <div className="actions">
             <span className="save-state" data-testid="save-state">

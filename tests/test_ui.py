@@ -455,6 +455,7 @@ def test_seek_keys_move_playback_position_only_outside_inputs(page):
     page.keyboard.press("f")
     assert abs(position() - 32.0) < 0.05
     speed = page.locator(".player-meta select")
+    assert speed.bounding_box()["y"] > page.get_by_test_id("memo").bounding_box()["y"]  # メモの下にある
     speed.focus()
     page.keyboard.press("c")
     assert abs(position() - 42.0) < 0.05 and speed.input_value() == "1"
@@ -637,8 +638,8 @@ def test_player_takes_most_of_the_width(page, server):
     size = page.evaluate(
         "() => ({player: document.querySelector('.player').clientWidth,"
         " side: document.querySelector('.rating').offsetWidth, all: window.innerWidth})")
-    assert size["side"] <= 262
-    assert size["player"] >= size["all"] - 262 - 40
+    assert size["side"] <= 232
+    assert size["player"] >= size["all"] - 232 - 30
     # 右の欄の中身が横にはみ出していない
     assert page.evaluate(
         "() => { const r = document.querySelector('.rating'); return r.scrollWidth <= r.clientWidth; }")
@@ -903,3 +904,26 @@ def test_watch_view_has_no_top_bar(page, server):
     page.get_by_test_id("nav-list").click()
     page.wait_for_function("() => document.querySelector('header') !== null")
     assert page.get_by_test_id("player").count() == 0
+
+
+def test_playback_info_is_below_the_memo(page, server):
+    """再生速度・長さ・解像度・容量は，右の欄のメモの下にある．プレーヤーの下はファイル名だけ（issue 14）．"""
+    page.get_by_test_id("search").fill("0_四色")
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=card]').length === 1")
+    page.get_by_test_id("card").first.click()
+    page.get_by_test_id("player").wait_for()
+    meta = page.locator(".rating .player-meta")
+    box = meta.bounding_box()
+    memo = page.get_by_test_id("memo").bounding_box()
+    player = page.get_by_test_id("player").bounding_box()
+    assert box["y"] >= memo["y"] + memo["height"] and box["x"] > player["x"] + player["width"]
+    text = meta.inner_text()
+    assert "再生速度" in text and "1:05" in text and "320×180" in text and "kB" in text
+    assert page.locator(".player .player-meta").count() == 0
+    name = page.get_by_test_id("file-name").bounding_box()
+    assert abs(name["y"] - (player["y"] + player["height"])) < 12  # プレーヤーのすぐ下がファイル名
+    assert page.evaluate(
+        "() => { const s = document.querySelector('.side'); return s.scrollWidth <= s.clientWidth + 1; }")
+    import os
+    if os.environ.get("VR_SHOT"):
+        page.screenshot(path=os.environ["VR_SHOT"])
