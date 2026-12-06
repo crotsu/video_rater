@@ -282,23 +282,26 @@ def test_scoring_flow_save_and_next_keeps_list_state(page, server):
     # 範囲外の得点は保存されず，入力は残る
     page.get_by_test_id("score").fill("101")
     page.get_by_test_id("memo").fill("一行目\n二行目：日本語のメモ")
-    page.get_by_test_id("save").click()
+    page.get_by_test_id("save-error").wait_for()  # 自動保存が働き，範囲外なので保存されない
     assert "60〜100" in page.get_by_test_id("save-error").inner_text()
     page.get_by_test_id("score").fill("59")  # 60点未満も付けられない
-    page.get_by_test_id("save").click()
+    page.get_by_test_id("save-error").wait_for()
     assert "60〜100" in page.get_by_test_id("save-error").inner_text()
+    assert page.get_by_test_id("save").count() == 0       # 保存のボタンはない
+    assert page.get_by_test_id("save-next").count() == 0
     slider = page.get_by_label("得点スライダー")
     assert (slider.get_attribute("min"), slider.get_attribute("max")) == ("60", "100")
     assert page.get_by_test_id("memo").input_value() == "一行目\n二行目：日本語のメモ"
-    assert http.get(f"/api/videos/{first_id}").json()["score"] is None
+    unsaved = http.get(f"/api/videos/{first_id}").json()
+    assert (unsaved["score"], unsaved["memo"]) == (None, "")
 
-    # 未保存のまま戻ろうとすると確認が出る．やめれば入力は残る
+    # 保存できない入力のまま戻ろうとすると確認が出る．やめれば入力は残る
     page.get_by_test_id("back").click()
     page.get_by_test_id("dialog").wait_for()
     page.get_by_test_id("dialog-cancel").click()
     assert page.get_by_test_id("memo").input_value() == "一行目\n二行目：日本語のメモ"
 
-    # タグを追加して，保存して次へ
+    # タグを追加して，次へ（操作のあと自動で保存される）
     page.get_by_test_id("open-new-tag").click()
     page.get_by_test_id("new-tag").fill("試験タグ")
     page.get_by_test_id("add-tag").click()
@@ -324,7 +327,7 @@ def test_scoring_flow_save_and_next_keeps_list_state(page, server):
         "() => [...document.querySelectorAll('[data-testid=name-toggle][aria-pressed=true]')]"
         ".map(b => b.innerText).join() === '試験 太郎'")
     page.get_by_test_id("score").fill("85")
-    page.get_by_test_id("save-next").click()
+    page.get_by_test_id("skip").click()  # 待たずに次へ進んでも，移る前に保存される
     page.wait_for_function(
         f"() => document.querySelector('.position').innerText === '{index + 2} / 1005'")
     saved = http.get(f"/api/videos/{first_id}").json()
@@ -336,12 +339,11 @@ def test_scoring_flow_save_and_next_keeps_list_state(page, server):
     # 最低点の60点も保存できる（未採点とは別）
     second_id = order[index + 1]
     page.get_by_test_id("score").fill("60")
-    page.get_by_test_id("save").click()
     page.wait_for_function(
         "() => document.querySelector('[data-testid=save-state]').innerText === '保存しました．'")
     assert http.get(f"/api/videos/{second_id}").json()["score"] == 60
 
-    # スキップ：保存せず，未採点のまま次へ
+    # 何も操作せずに次へ進むと，未採点のまま（初めから入っている80は保存されない）
     third_id = order[index + 2]
     page.get_by_test_id("skip").click()
     page.wait_for_function(
@@ -369,19 +371,17 @@ def test_scoring_flow_save_and_next_keeps_list_state(page, server):
     assert page.get_by_test_id("score").input_value() == "85"
     assert page.get_by_test_id("memo").input_value() == "一行目\n二行目：日本語のメモ"
     page.get_by_test_id("memo").fill("書き直したメモ")
-    page.get_by_test_id("save").click()
     page.wait_for_function(
         "() => document.querySelector('[data-testid=save-state]').innerText === '保存しました．'")
     assert http.get(f"/api/videos/{first_id}").json()["memo"] == "書き直したメモ"
 
-    # 最後の1本で「保存して次へ」を押すと完了を表示する
-    if page.locator(".position").inner_text() == "1 / 2":
-        page.get_by_test_id("skip").click()
-        page.wait_for_function(
-            "() => document.querySelector('.position').innerText === '2 / 2'")
-    page.get_by_test_id("memo").wait_for()
-    page.get_by_test_id("save-next").click()
-    page.get_by_test_id("finished").wait_for()
+    # タグの付け外しも，押すだけで保存される
+    toggle = page.get_by_test_id("tag-toggle").filter(has_text=re.compile("^試験タグ$"))
+    toggle.click()
+    page.wait_for_function(
+        "id => fetch(`/api/videos/${id}`).then(r => r.json()).then(d => d.tag_ids.length === 1)",
+        arg=first_id)
+    assert http.get(f"/api/videos/{first_id}").json()["score"] == 85
 
 
 def test_seek_keys_move_playback_position_only_outside_inputs(page):
@@ -633,7 +633,6 @@ def test_genre_is_picked_one_at_a_time(page, server):
     page.wait_for_function(
         "() => [...document.querySelectorAll('[data-testid=genre-toggle][aria-pressed=true]')]"
         ".map(e => e.innerText).join() === '試験ジャンルC'")
-    page.get_by_test_id("save").click()
     page.wait_for_function(
         "() => document.querySelector('[data-testid=save-state]').innerText.includes('保存しました')")
     genres = {g["name"]: g["genre_id"] for g in http.get("/api/genres").json()}
@@ -732,16 +731,16 @@ def test_default_score_is_80(page, server):
     assert page.get_by_test_id("dialog").count() == 0
     assert http.get(f"/api/videos/{ids[0]}").json()["score"] is None
 
-    # 何も触らずに保存すると，80点で保存される
+    # スライダーの80の位置を押す（値は変わらない）と，80点で確定して保存される
     assert score.input_value() == "80"
-    page.get_by_test_id("save").click()
+    page.get_by_label("得点スライダー").click()
     page.wait_for_function(
         "() => document.querySelector('[data-testid=save-state]').innerText === '保存しました．'")
+    assert score.input_value() == "80"
     assert http.get(f"/api/videos/{ids[1]}").json()["score"] == 80
 
-    # 「未採点に戻す」で保存すると未採点になり，80は入り直さない
+    # 「未採点に戻す」を押すと未採点で保存され，80は入り直さない
     page.get_by_test_id("unrate").click()
-    page.get_by_test_id("save").click()
     page.wait_for_function(
         "id => fetch(`/api/videos/${id}`, {credentials: 'same-origin'})"
         ".then(r => r.json()).then(d => d.score === null)", arg=ids[1])
@@ -752,6 +751,16 @@ def test_default_score_is_80(page, server):
     page.get_by_test_id("skip").click()
     page.wait_for_function("() => document.querySelector('.position').innerText.startsWith('3 /')")
     page.wait_for_function("() => document.querySelector('[data-testid=score]').value === '95'")
+
+    # ⌘/Ctrl + Enter：入っている80点で確定して，次へ進む
+    page.get_by_test_id("skip").click()
+    page.wait_for_function("() => document.querySelector('.position').innerText.startsWith('4 /')")
+    fourth = page.evaluate("() => document.querySelector('[data-testid=player]')?.src ?? ''").split("/media/video/")[1].split("?")[0]
+    assert http.get(f"/api/videos/{fourth}").json()["score"] is None
+    page.locator("body").click(position={"x": 5, "y": 5})
+    page.keyboard.press("Control+Enter")
+    page.wait_for_function("() => document.querySelector('.position').innerText.startsWith('5 /')")
+    assert http.get(f"/api/videos/{fourth}").json()["score"] == 80
 
 
 def test_headings_are_short(page, server):

@@ -60,14 +60,26 @@ export function App() {
   }, [ready, state?.db_path, refreshTags]);
 
   // 未保存の変更があるときは，画面内の確認を挟む
+  // 採点画面が開いている間は，未保存の分を保存する関数が入る
+  const flush = useRef<(() => Promise<boolean>) | null>(null);
+  const registerFlush = useCallback((f: (() => Promise<boolean>) | null) => {
+    flush.current = f;
+  }, []);
+
+  // 移動の前に未保存の変更を自動で保存する．保存できなかったときだけ，画面内の確認を挟む
   const guarded = useCallback((action: () => void) => {
-    if (!dirty.current) return action();
-    setQuestion({
-      title: "保存していない変更があります",
-      message: "このまま移動すると，入力した内容は失われます．",
+    const confirm = () => setQuestion({
+      title: "保存できていない変更があります",
+      message: "このまま移動すると，保存できなかった入力は失われます．",
       confirm: "破棄して移動",
       onConfirm: action,
     });
+    if (flush.current) {
+      void flush.current().then((ok) => (ok ? action() : confirm()), confirm);
+      return;
+    }
+    if (!dirty.current) return action();
+    confirm();
   }, []);
   const setDirty = useCallback((value: boolean) => {
     dirty.current = value;
@@ -137,6 +149,7 @@ export function App() {
             onTagsChanged={refreshTags}
             setDirty={setDirty}
             guarded={guarded}
+            registerFlush={registerFlush}
           />
         )}
         {current.name === "manage" && (

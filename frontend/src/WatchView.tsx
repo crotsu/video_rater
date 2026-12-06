@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, formatBytes, formatDuration, statusLabel } from "./api";
 import type { Tag, Label, VideoDetail } from "./api";
 import { LabelPicker } from "./Labels";
@@ -16,7 +16,8 @@ interface Props {
   onSaved: () => void;
   onTagsChanged: () => Promise<void>;
   setDirty: (dirty: boolean) => void;
-  guarded: (action: () => void) => void; // 未保存の変更があれば確認してから実行する
+  guarded: (action: () => void) => void; // 未保存の変更を保存してから実行する（保存できなければ確認する）
+  registerFlush: (flush: (() => Promise<boolean>) | null) => void; // 未保存の分を保存する関数を，アプリへ渡す
 }
 
 interface Form {
@@ -30,6 +31,10 @@ interface Form {
 
 // 未採点の動画を開いたときに，得点の欄へ初めから入れておく点
 const DEFAULT_SCORE = 80;
+
+// 自動保存までの待ち時間（ミリ秒）．ボタンやスライダーはすぐ，文字の入力は打ち終わるのを待つ
+const AUTOSAVE_QUICK = 300;
+const AUTOSAVE_TYPING = 900;
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
@@ -55,6 +60,12 @@ function splitName(name: string): [string, string] {
   return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
 }
 
+// ファイル名を除いた，評価の内容が同じか
+function sameEvaluation(a: Form, b: Form): boolean {
+  return a.genreId === b.genreId && a.tagIds.join(",") === b.tagIds.join(",") &&
+    a.nameIds.join(",") === b.nameIds.join(",") && a.score.trim() === b.score.trim() && a.memo === b.memo;
+}
+
 function toForm(d: VideoDetail): Form {
   return {
     fileStem: splitName(d.relative_path)[0],
@@ -70,17 +81,25 @@ export function WatchView(props: Props) {
   const { videoId, ids, genres, tags, names, scoreMin, scoreMax, setDirty, guarded } = props;
   const [detail, setDetail] = useState<VideoDetail | null>(null);
   const [form, setForm] = useState<Form | null>(null);
+  // 保存済みの内容．form と違う間は「未保存」で，少し待ってから自動で保存する．
+  // 未採点の動画に入れた既定の点は，初めはここにも入れておく（触るまでは保存しない）
+  const [base, setBase] = useState<Form | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [finished, setFinished] = useState(false);
   const [playError, setPlayError] = useState(false);
   const [speed, setSpeed] = useState(1);
   const videoRef = useRef<HTMLVideoElement>(null);
   const titleBox = useRef<HTMLTextAreaElement>(null);
-  // 未採点の動画を開いて，既定の点を入れてある間は true．保存するまでDBは未採点のまま
-  const [prefilled, setPrefilled] = useState(false);
+  const formRef = useRef(form);
+  const baseRef = useRef(base);
+  const detailRef = useRef(detail);
+  formRef.current = form;
+  baseRef.current = base;
+  detailRef.current = detail;
+  const queue = useRef<Promise<boolean>>(Promise.resolve(true)); // 保存を1つずつ順に行う
+  const delay = useRef(AUTOSAVE_QUICK);
   const defaultScore = String(Math.max(scoreMin, Math.min(scoreMax, DEFAULT_SCORE)));
   const title = form?.fileStem;
   // ファイル名の欄の高さを内容に合わせ，長い名前も全部見えるようにする
@@ -100,17 +119,18 @@ export function WatchView(props: Props) {
     let current = true;
     setDetail(null);
     setForm(null);
+    setBase(null);
     setLoadError(null);
     setSaveError(null);
     setNotice(null);
-    setFinished(false);
     setPlayError(false);
     api.video(videoId).then(
       (d) => {
         if (!current) return;
+        const loaded = d.score === null ? { ...toForm(d), score: defaultScore } : toForm(d);
         setDetail(d);
-        setPrefilled(d.score === null);
-        setForm(d.score === null ? { ...toForm(d), score: defaultScore } : toForm(d));
+        setForm(loaded);
+        setBase(loaded);
       },
       (e: Error) => current && setLoadError(e.message),
     );
@@ -119,14 +139,8 @@ export function WatchView(props: Props) {
     };
   }, [videoId]);
 
-  const dirty = useMemo(() => {
-    if (!detail || !form) return false;
-    // 初めから入れた既定の点は，利用者の変更として数えない（そのまま離れても確認を出さない）
-    const base = prefilled ? { ...toForm(detail), score: defaultScore } : toForm(detail);
-    return base.fileStem !== form.fileStem || base.genreId !== form.genreId || base.tagIds.join(",") !== form.tagIds.join(",") ||
-      base.nameIds.join(",") !== form.nameIds.join(",") ||
-      base.score !== form.score.trim() || base.memo !== form.memo;
-  }, [detail, form, prefilled, defaultScore]);
+  const evaluationDirty = form !== null && base !== null && !sameEvaluation(form, base);
+  const dirty = evaluationDirty || (form !== null && base !== null && form.fileStem !== base.fileStem);
 
   useEffect(() => {
     setDirty(dirty);
@@ -141,41 +155,57 @@ export function WatchView(props: Props) {
   const previousId = index > 0 ? ids[index - 1] : null;
   const nextId = index >= 0 && index < ids.length - 1 ? ids[index + 1] : null;
 
-  const update = <K extends keyof Form>(key: K, value: Form[K]) => {
+  // typing：文字を打っている途中で保存しないよう，長めに待つ
+  const update = <K extends keyof Form>(key: K, value: Form[K], typing = false) => {
+    delay.current = typing ? AUTOSAVE_TYPING : AUTOSAVE_QUICK;
     setForm((f) => (f ? { ...f, [key]: value } : f));
     setNotice(null);
+    setSaveError(null);
   };
 
-  const save = useCallback(async (): Promise<boolean> => {
-    if (!form || saving) return false;
-    const text = form.score.trim();
+  // 未保存の変更を保存する．withName のときだけ，ファイル名の変更も行う（打っている途中の名前に変えないため）
+  const doSave = async (withName: boolean): Promise<boolean> => {
+    const f = formRef.current;
+    const b = baseRef.current;
+    const d = detailRef.current;
+    if (!f || !b || !d || d.video_id !== videoId) return true;
+    const renaming = withName && f.fileStem !== b.fileStem;
+    const changed = !sameEvaluation(f, b);
+    if (!renaming && !changed) return true;
+    const text = f.score.trim();
     let score: number | null = null;
     if (text !== "") {
       // 以前に付けた範囲外の得点は，変えていなければそのまま保存できる
-      const unchanged = detail !== null && detail.score !== null && String(detail.score) === text;
+      const unchanged = d.score !== null && String(d.score) === text;
       if (!unchanged && (!/^\d+$/.test(text) || Number(text) < scoreMin || Number(text) > scoreMax)) {
         setSaveError(`得点は ${scoreMin}〜${scoreMax} の整数で入力してください（空欄は未採点）．`);
         return false;
       }
       score = Number(text);
     }
-    if (form.fileStem.trim() === "") {
+    if (renaming && f.fileStem.trim() === "") {
       setSaveError("ファイル名を入力してください．");
       return false;
     }
     setSaving(true);
     setSaveError(null);
     try {
-      if (detail && form.fileStem !== splitName(detail.relative_path)[0]) {
+      if (renaming) {
         // 先に動画ファイルの名前を変える．失敗したら評価も保存せず，入力を残す
-        setDetail(await api.renameFile(videoId, form.fileStem));
+        const renamed = await api.renameFile(videoId, f.fileStem);
+        const stem = splitName(renamed.relative_path)[0];
+        setDetail(renamed);
+        setBase((prev) => (prev ? { ...prev, fileStem: stem } : prev));
+        setForm((cur) => (cur && cur.fileStem === f.fileStem ? { ...cur, fileStem: stem } : cur));
       }
-      const saved = await api.saveEvaluation(videoId, {
-        genre_id: form.genreId, tag_ids: form.tagIds, name_ids: form.nameIds, score, memo: form.memo,
-      });
-      setDetail(saved);
-      setPrefilled(false);
-      setForm(toForm(saved));
+      if (changed) {
+        const saved = await api.saveEvaluation(videoId, {
+          genre_id: f.genreId, tag_ids: f.tagIds, name_ids: f.nameIds, score, memo: f.memo,
+        });
+        setDetail(saved);
+        // 保存中に続けて入力した分は form に残るので，その分はまた自動で保存される
+        setBase((prev) => (prev ? { ...f, fileStem: prev.fileStem } : prev));
+      }
       setNotice("保存しました．");
       props.onSaved();
       return true;
@@ -186,28 +216,68 @@ export function WatchView(props: Props) {
     } finally {
       setSaving(false);
     }
-  }, [form, detail, saving, scoreMin, scoreMax, videoId, props.onSaved]);
+  };
+  const doSaveRef = useRef(doSave);
+  doSaveRef.current = doSave;
 
-  const saveAndNext = useCallback(async () => {
-    if (!(await save())) return;
-    if (nextId) props.onNavigate(nextId);
-    else setFinished(true);
-  }, [save, nextId, props.onNavigate]);
+  const save = useCallback((withName = false): Promise<boolean> => {
+    const next = queue.current.then(() => doSaveRef.current(withName));
+    queue.current = next.catch(() => false);
+    return next;
+  }, []);
+
+  // 操作のあと，少し待ってから自動で保存する
+  useEffect(() => {
+    if (!evaluationDirty) return;
+    const timer = window.setTimeout(() => void save(false), delay.current);
+    return () => window.clearTimeout(timer);
+  }, [form, base, evaluationDirty, save]);
+
+  // ほかの画面や動画へ移る前に，未保存の分（ファイル名を含む）を保存する
+  const flush = useCallback(() => save(true), [save]);
+  useEffect(() => {
+    props.registerFlush(flush);
+    return () => props.registerFlush(null);
+  }, [flush, props.registerFlush]);
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === "hidden") void save(false); };
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, [save]);
+
+  // 初めから入っている既定の点を，利用者がその点で確定した（スライダーや得点欄に触れた）とき
+  const confirmScore = () => {
+    const b = baseRef.current;
+    const d = detailRef.current;
+    if (!b || !d || d.score !== null || b.score === "") return;
+    delay.current = AUTOSAVE_QUICK;
+    baseRef.current = { ...b, score: "" };
+    setBase(baseRef.current);
+  };
+  const confirmScoreRef = useRef(confirmScore);
+  confirmScoreRef.current = confirmScore;
+
+  const goNext = useCallback(() => {
+    if (nextId) guarded(() => props.onNavigate(nextId));
+  }, [nextId, guarded, props.onNavigate]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
       if (e.key === "Enter") {
+        // 入っている点で確定して，次へ
         e.preventDefault();
-        void saveAndNext();
+        confirmScoreRef.current();
+        if (nextId) goNext();
+        else void save(true);
       } else if (e.key === "s") {
         e.preventDefault();
-        void save();
+        void save(true);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [save, saveAndNext]);
+  }, [save, goNext, nextId]);
 
   // 文字を入力していないときだけ，キーで再生位置を動かす
   useEffect(() => {
@@ -279,8 +349,8 @@ export function WatchView(props: Props) {
         <button type="button" disabled={!previousId}
           onClick={() => previousId && guarded(() => props.onNavigate(previousId))}>前へ</button>
         <button type="button" disabled={!nextId} data-testid="skip"
-          title="保存せずに次の動画へ（未採点のまま進めます）"
-          onClick={() => nextId && guarded(() => props.onNavigate(nextId))}>次へ（スキップ）</button>
+          title="次の動画へ（⌘/Ctrl + Enter なら，入っている点で確定して次へ）"
+          onClick={goNext}>次へ</button>
       </div>
       <div className="watch-body">
         <div className="player">
@@ -316,10 +386,11 @@ export function WatchView(props: Props) {
           <div className="file-name">
             <textarea className="file-name-input" rows={1} value={form.fileStem} data-testid="file-name"
               ref={titleBox} disabled={!present} aria-label="ファイル名"
-              title={present ? "ファイル名．書き換えて保存すると，動画ファイルの名前が変わります" : "ファイルが見つからないので変えられません"}
+              title={present ? "ファイル名．書き換えて Enter を押すか欄の外をクリックすると，動画ファイルの名前が変わります" : "ファイルが見つからないので変えられません"}
               onChange={(e) => update("fileStem", e.target.value.replace(/[\r\n]+/g, " "))}
+              onBlur={() => void save(true)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void save(); }
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void save(true); }
               }} />
             <span className="ext">{splitName(detail.relative_path)[1]}</span>
           </div>
@@ -327,7 +398,7 @@ export function WatchView(props: Props) {
             キー操作（入力欄の外で）：戻る A 1秒・S 3秒・D 10秒・F 30秒・G 5分／進む Z 1秒・X 3秒・C 10秒・V 30秒・B 5分／← → で30秒
           </div>
         </div>
-        <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); confirmScore(); void save(false); }}>
           <LabelPicker title="名前" testid="name" labels={names} selected={form.nameIds}
             onChange={(ids) => update("nameIds", ids)} onAdd={addLabel("names", "nameIds")} />
           <LabelPicker title="ジャンル" testid="genre" labels={genres} single
@@ -339,10 +410,15 @@ export function WatchView(props: Props) {
             <div className="row">
               <input type="number" className="score-input" min={scoreMin} max={scoreMax} step={1}
                 inputMode="numeric" placeholder="未採点" value={form.score} data-testid="score"
-                onChange={(e) => update("score", e.target.value)} />
+                onChange={(e) => update("score", e.target.value, true)} />
               <input type="range" min={scoreMin} max={scoreMax} step={1} value={sliderValue}
                 className={form.score.trim() === "" ? "unset" : ""}
                 aria-label="得点スライダー"
+                onPointerDown={confirmScore}
+                onKeyDown={(e) => {
+                  // 点を動かすキーと Enter・空白だけを「触れた」と見なす（Tab で通り過ぎただけでは確定しない）
+                  if (/^(Arrow|Home|End|Page|Enter| $)/.test(e.key)) confirmScore();
+                }}
                 onChange={(e) => update("score", e.target.value)} />
             </div>
           </label>
@@ -350,23 +426,13 @@ export function WatchView(props: Props) {
             data-testid="unrate" onClick={() => update("score", "")}>未採点に戻す</button>
           <label className="grow">メモ
             <textarea value={form.memo} data-testid="memo"
-              onChange={(e) => update("memo", e.target.value)} />
+              onChange={(e) => update("memo", e.target.value, true)} onBlur={() => void save(false)} />
           </label>
           {saveError && <div className="banner error" data-testid="save-error">{saveError}</div>}
-          {finished && (
-            <div className="banner ok" data-testid="finished">
-              この一覧の最後の動画まで保存しました．
-            </div>
-          )}
           <div className="actions">
             <span className="save-state" data-testid="save-state">
-              {saving ? "保存中…" : dirty ? "未保存の変更があります" : notice ?? ""}
+              {saving ? "保存中…" : saveError ? "" : dirty ? "未保存の変更があります" : notice ?? ""}
             </span>
-            <button type="submit" disabled={saving} data-testid="save">保存</button>
-            <button type="button" className="primary" disabled={saving} data-testid="save-next"
-              title="⌘/Ctrl + Enter" onClick={() => void saveAndNext()}>
-              保存して次へ
-            </button>
           </div>
         </form>
       </div>
