@@ -10,6 +10,7 @@
 - DBの仕様（引継ぎ用）：[docs/database.md](docs/database.md)
 - 開発の記録と受入試験の結果：[docs/development_log.md](docs/development_log.md)
 - 開発制約：[CLAUDE.md](CLAUDE.md)
+- 説明スライド（PDF，12枚）：[docs/VideoRank_slides.pdf](docs/VideoRank_slides.pdf)．画面写真は合成動画と架空の評価で撮ったもの
 
 ## 必要なもの
 
