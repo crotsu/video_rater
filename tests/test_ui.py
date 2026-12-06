@@ -983,3 +983,37 @@ def test_tab_key_hides_the_side_panel(page, server):
     finally:
         page.evaluate("() => window.localStorage.removeItem('videorank.sideHidden')")
         http.put(f"/api/videos/{video_id}/evaluation", json={"memo": ""})
+
+
+def test_q_key_toggles_fullscreen(page, server):
+    """Q キーで映像を全画面にし，もう一度押すと戻る．全画面の間もキー操作は効く．"""
+    page.get_by_test_id("search").fill("0_四色")
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=card]').length === 1")
+    page.get_by_test_id("card").first.click()
+    page.wait_for_function(
+        "() => { const v = document.querySelector('[data-testid=player]'); return v && v.readyState >= 2; }")
+    player = "document.querySelector('[data-testid=player]')"
+    page.evaluate(f"() => {{ {player}.pause(); {player}.currentTime = 10; }}")
+    full = f"() => document.fullscreenElement === {player}"
+    assert not page.evaluate(full)
+    page.keyboard.press("q")
+    page.wait_for_function(full)
+    page.keyboard.press("c")  # 全画面の間も，再生位置のキーが効く
+    assert abs(page.evaluate(f"() => {player}.currentTime") - 20) < 0.05
+    page.keyboard.press("q")
+    page.wait_for_function("() => document.fullscreenElement === null")
+    # メモを書いている間は，文字として入る
+    memo = page.get_by_test_id("memo")
+    memo.click()
+    page.keyboard.type("q")
+    assert memo.input_value().endswith("q") and page.evaluate("() => document.fullscreenElement === null")
+    memo.fill("")
+
+
+def test_side_panel_order(page, server):
+    """右の欄は，上から 得点・タグ・ジャンル・名前・メモ の順．"""
+    page.get_by_test_id("card").first.click()
+    page.get_by_test_id("file-name").wait_for()
+    tops = [page.get_by_test_id(t).bounding_box()["y"] for t in (
+        "score-heading", "unrate", "tag-heading", "genre-heading", "name-heading", "memo")]
+    assert tops == sorted(tops) and len(set(tops)) == len(tops)

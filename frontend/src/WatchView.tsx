@@ -312,6 +312,16 @@ export function WatchView(props: Props) {
         else v.pause();
         return;
       }
+      if (e.code === "KeyQ" && !isTyping(e.target)) {
+        // Q で映像を全画面にする．もう一度押す（または Esc）と戻る
+        const v = videoRef.current;
+        if (!v) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+        else void v.requestFullscreen().catch(() => undefined);
+        return;
+      }
       const delta = SEEK_KEYS[e.code];
       if (delta === undefined || isTyping(e.target)) return;
       // 得点の欄・スライダー・再生速度の選択にいるときの矢印キーは，その欄の操作に使う
@@ -498,13 +508,6 @@ export function WatchView(props: Props) {
             </div>
           </div>
         <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); confirmScore(); void save(false); }}>
-          <LabelPicker title="名前" testid="name" labels={names} selected={form.nameIds}
-            onChange={(ids) => update("nameIds", ids)} onAdd={addLabel("names", "nameIds")} />
-          <LabelPicker title="ジャンル" testid="genre" labels={genres} single
-            selected={form.genreId === null ? [] : [form.genreId]}
-            onChange={(ids) => update("genreId", ids[0] ?? null)} onAdd={addGenre} />
-          <LabelPicker title="タグ" testid="tag" labels={tags} selected={form.tagIds}
-            onChange={(ids) => update("tagIds", ids)} onAdd={addLabel("tags", "tagIds")} />
           <label title={`${scoreMin}〜${scoreMax}．空欄は未採点`}><span data-testid="score-heading">得点</span>
             <div className="row">
               <input type="number" className="score-input" min={scoreMin} max={scoreMax} step={1}
@@ -523,6 +526,13 @@ export function WatchView(props: Props) {
           </label>
           <button type="button" className="ghost unrate" disabled={form.score === ""}
             data-testid="unrate" onClick={() => update("score", "")}>未採点に戻す</button>
+          <LabelPicker title="タグ" testid="tag" labels={tags} selected={form.tagIds}
+            onChange={(ids) => update("tagIds", ids)} onAdd={addLabel("tags", "tagIds")} />
+          <LabelPicker title="ジャンル" testid="genre" labels={genres} single
+            selected={form.genreId === null ? [] : [form.genreId]}
+            onChange={(ids) => update("genreId", ids[0] ?? null)} onAdd={addGenre} />
+          <LabelPicker title="名前" testid="name" labels={names} selected={form.nameIds}
+            onChange={(ids) => update("nameIds", ids)} onAdd={addLabel("names", "nameIds")} />
           <label>メモ
             <textarea className="memo" rows={3} value={form.memo} data-testid="memo"
               onChange={(e) => update("memo", e.target.value, true)} onBlur={() => void save(false)} />
