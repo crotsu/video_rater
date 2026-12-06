@@ -237,10 +237,10 @@ def scan(conn: sqlite3.Connection, video_dir: str | Path,
             if fp is not None:
                 read[path] = (fp, info)
 
-    # ジャンル・名前・得点・メモがすべて空の登録．消えても保持すべき評価がない．
+    # ジャンル・タグ・名前・得点・メモがすべて空の登録．消えても保持すべき評価がない．
     blank = {r[0] for r in conn.execute(
         "SELECT video_id FROM evaluations e"
-        " WHERE score IS NULL AND memo = ''" + _NO_GENRE)}
+        " WHERE score IS NULL AND memo = ''" + _NO_TAG)}
 
     def drop(video_id: str) -> None:
         conn.execute("DELETE FROM videos WHERE video_id=?", (video_id,))
@@ -294,19 +294,20 @@ def scan(conn: sqlite3.Connection, video_dir: str | Path,
     return result
 
 
-# ジャンルも名前も付いていない（変数名は版2のときのまま）
-_NO_GENRE = (" AND NOT EXISTS (SELECT 1 FROM video_genres g WHERE g.video_id = e.video_id)"
-             " AND NOT EXISTS (SELECT 1 FROM video_names n WHERE n.video_id = e.video_id)")
+# ジャンルもタグも名前も付いていない
+_NO_TAG = (" AND e.genre_id IS NULL"
+           " AND NOT EXISTS (SELECT 1 FROM video_tags g WHERE g.video_id = e.video_id)"
+           " AND NOT EXISTS (SELECT 1 FROM video_names n WHERE n.video_id = e.video_id)")
 
 
 def _is_blank(conn: sqlite3.Connection, video_id: str) -> bool:
     row = conn.execute(
-        "SELECT score, memo, (EXISTS (SELECT 1 FROM video_genres g"
+        "SELECT score, memo, (genre_id IS NOT NULL OR EXISTS (SELECT 1 FROM video_tags g"
         " WHERE g.video_id = e.video_id) OR EXISTS (SELECT 1 FROM video_names n"
-        " WHERE n.video_id = e.video_id)) AS has_genre"
+        " WHERE n.video_id = e.video_id)) AS has_tag"
         " FROM evaluations e WHERE video_id=?", (video_id,)).fetchone()
     return row is None or (
-        not row["has_genre"] and row["score"] is None and row["memo"] == "")
+        not row["has_tag"] and row["score"] is None and row["memo"] == "")
 
 
 def relink_candidates(conn: sqlite3.Connection, video_id: str) -> list[dict]:
@@ -320,7 +321,7 @@ def relink_candidates(conn: sqlite3.Connection, video_id: str) -> list[dict]:
         " v.size_bytes, v.content_hash, v.created_at"
         " FROM videos v JOIN evaluations e USING (video_id)"
         " WHERE v.file_status='present' AND e.score IS NULL"
-        " AND e.memo=''" + _NO_GENRE +
+        " AND e.memo=''" + _NO_TAG +
         " ORDER BY v.created_at DESC, v.title").fetchall()
     out = []
     for r in rows:

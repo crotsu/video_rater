@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import type { AppState, Genre, Label } from "./api";
+import type { AppState, Tag, Label } from "./api";
 import { ListView } from "./ListView";
 import { ManageView } from "./ManageView";
 import { WatchView } from "./WatchView";
@@ -18,7 +18,8 @@ type View = { name: "list" } | { name: "manage" } | { name: "watch"; id: string;
 export function App() {
   const [state, setState] = useState<AppState | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
-  const [genres, setGenres] = useState<Genre[]>([]);
+  const [genres, setGenres] = useState<Label[]>([]);
+  const [tags, setTags] = useState<Tag[]>([]);
   const [names, setNames] = useState<Label[]>([]);
   const [view, setView] = useState<View>({ name: "list" });
   const [dataVersion, setDataVersion] = useState(0);
@@ -43,19 +44,20 @@ export function App() {
   }, [refreshState, scanning, generating]);
 
   const ready = state?.ready ?? false;
-  const refreshGenres = useCallback(async () => {
+  const refreshTags = useCallback(async () => {
     try {
-      const [g, n] = await Promise.all([api.genres.list(), api.names.list()]);
-      setGenres(g);
+      const [j, g, n] = await Promise.all([api.genres.list(), api.tags.list(), api.names.list()]);
+      setGenres(j);
+      setTags(g);
       setNames(n);
     } catch {
       /* 状態表示側でエラーを出す */
     }
   }, []);
   useEffect(() => {
-    if (ready) void refreshGenres();
-    else { setGenres([]); setNames([]); }
-  }, [ready, state?.db_path, refreshGenres]);
+    if (ready) void refreshTags();
+    else { setGenres([]); setTags([]); setNames([]); }
+  }, [ready, state?.db_path, refreshTags]);
 
   // 未保存の変更があるときは，画面内の確認を挟む
   const guarded = useCallback((action: () => void) => {
@@ -118,20 +120,21 @@ export function App() {
       </header>
       <main>
         {ready && (
-          <ListView active={current.name === "list"} genres={genres} names={names} refreshKey={refreshKey} onOpen={openVideo} />
+          <ListView active={current.name === "list"} genres={genres} tags={tags} names={names} refreshKey={refreshKey} onOpen={openVideo} />
         )}
         {current.name === "watch" && (
           <WatchView
             videoId={current.id}
             ids={current.ids}
             genres={genres}
+            tags={tags}
             names={names}
             scoreMin={state.score_min}
             scoreMax={state.score_max}
             onNavigate={(id) => setView({ name: "watch", id, ids: current.ids })}
             onBack={() => setView({ name: "list" })}
-            onSaved={() => { bump(); void refreshState(); void refreshGenres(); }}
-            onGenresChanged={refreshGenres}
+            onSaved={() => { bump(); void refreshState(); void refreshTags(); }}
+            onTagsChanged={refreshTags}
             setDirty={setDirty}
             guarded={guarded}
           />
@@ -141,11 +144,12 @@ export function App() {
             key={`${state.video_dir}|${state.db_path}`}
             state={state}
             genres={genres}
+            tags={tags}
             names={names}
             refreshKey={refreshKey}
             ask={setQuestion}
             onStateChanged={(s) => { void refreshState(s); bump(); }}
-            onGenresChanged={refreshGenres}
+            onTagsChanged={refreshTags}
             onDataChanged={bump}
           />
         )}

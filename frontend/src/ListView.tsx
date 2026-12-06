@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { api, formatDuration, statusLabel } from "./api";
-import type { Filters, Genre, Label, VideoItem } from "./api";
+import type { Filters, Tag, Label, VideoItem } from "./api";
 
 const PAD = 16;
 const GAP = 14;
@@ -12,12 +12,13 @@ const PREVIEW_SECTIONS = 10; // 原本を等分する数
 const PREVIEW_LENGTH = 2; // 各場面の長さ（秒）
 
 const DEFAULT_FILTERS: Filters = {
-  q: "", rated: "all", status: "present", genre: "", name: "", sort: "title", order: "asc",
+  q: "", rated: "all", status: "present", genre: "", tag: "", name: "", sort: "title", order: "asc",
 };
 
 interface Props {
   active: boolean;
-  genres: Genre[];
+  genres: Label[];
+  tags: Tag[];
   names: Label[];
   refreshKey: string;
   onOpen: (id: string, ids: string[]) => void;
@@ -69,6 +70,7 @@ function Preview({ src, duration }: { src: string; duration: number | null }) {
 interface CardProps {
   item: VideoItem;
   genreName: string;
+  tagName: string;
   personName: string;
   style: CSSProperties;
   previewing: boolean;
@@ -78,7 +80,7 @@ interface CardProps {
 }
 
 const Card = memo(function Card(props: CardProps) {
-  const { item, genreName, personName, style, previewing, onHover, onLeave, onOpen } = props;
+  const { item, genreName, tagName, personName, style, previewing, onHover, onLeave, onOpen } = props;
   const lost = item.file_status !== "present";
   return (
     <button
@@ -118,8 +120,9 @@ const Card = memo(function Card(props: CardProps) {
           ) : (
             <span className="score">{item.score}点</span>
           )}
-          {personName && <span className="genre person" title={personName}>{personName}</span>}
-          {genreName && <span className="genre" title={genreName}>{genreName}</span>}
+          {personName && <span className="label-name person" title={personName}>{personName}</span>}
+          {genreName && <span className="label-name genre" title={genreName}>{genreName}</span>}
+          {tagName && <span className="label-name" title={tagName}>{tagName}</span>}
           {item.has_memo && <span className="memo-mark" title="メモあり">メモ</span>}
           {lost && <span className="lost-mark">{statusLabel(item.file_status)}</span>}
         </div>
@@ -128,7 +131,7 @@ const Card = memo(function Card(props: CardProps) {
   );
 });
 
-export function ListView({ active, genres, names, refreshKey, onOpen }: Props) {
+export function ListView({ active, genres, tags, names, refreshKey, onOpen }: Props) {
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<VideoItem[] | null>(null);
@@ -239,7 +242,8 @@ export function ListView({ active, genres, names, refreshKey, onOpen }: Props) {
           <Card
             key={item.video_id}
             item={item}
-            genreName={genres.filter((g) => item.genre_ids.includes(g.id)).map((g) => g.name).join("・")}
+            genreName={genres.find((g) => g.id === item.genre_id)?.name ?? ""}
+            tagName={tags.filter((g) => item.tag_ids.includes(g.id)).map((g) => g.name).join("・")}
             personName={names.filter((n) => item.name_ids.includes(n.id)).map((n) => n.name).join("・")}
             style={{
               width: cardWidth,
@@ -258,7 +262,7 @@ export function ListView({ active, genres, names, refreshKey, onOpen }: Props) {
 
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) =>
     setFilters((f) => ({ ...f, [key]: value }));
-  const filtered = filters.q !== "" || filters.rated !== "all" || filters.genre !== "" || filters.name !== "" ||
+  const filtered = filters.q !== "" || filters.rated !== "all" || filters.genre !== "" || filters.tag !== "" || filters.name !== "" ||
     filters.status !== "present";
 
   return (
@@ -278,10 +282,17 @@ export function ListView({ active, genres, names, refreshKey, onOpen }: Props) {
           <option value="unrated">未採点だけ</option>
           <option value="rated">採点済みだけ</option>
         </select>
-        <select value={filters.genre} onChange={(e) => set("genre", e.target.value)}>
+        <select value={filters.genre} data-testid="filter-genre" onChange={(e) => set("genre", e.target.value)}>
           <option value="">ジャンル：すべて</option>
           <option value="none">ジャンルなし</option>
           {genres.map((g) => (
+            <option key={g.id} value={String(g.id)}>{g.name}</option>
+          ))}
+        </select>
+        <select value={filters.tag} data-testid="filter-tag" onChange={(e) => set("tag", e.target.value)}>
+          <option value="">タグ：すべて</option>
+          <option value="none">タグなし</option>
+          {tags.map((g) => (
             <option key={g.id} value={String(g.id)}>{g.name}</option>
           ))}
         </select>

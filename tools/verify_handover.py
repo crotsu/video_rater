@@ -21,7 +21,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-SUPPORTED_SCHEMA = "3"
+SUPPORTED_SCHEMA = "4"
 
 
 def find_file(folder: Path, relative_path: str) -> Path | None:
@@ -37,17 +37,19 @@ def find_file(folder: Path, relative_path: str) -> Path | None:
 def load(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute(
         "SELECT v.video_id, v.relative_path, v.title, v.file_status,"
-        " e.score, e.memo"
+        " e.score, e.memo, g.name"
         " FROM videos v JOIN evaluations e ON e.video_id = v.video_id"
+        " LEFT JOIN genres g ON g.genre_id = e.genre_id"
         " ORDER BY v.video_id").fetchall()
+    # genre はジャンルの名前（動画1本に1つ．なければ None）．
     videos = [dict(zip(("video_id", "relative_path", "title", "file_status",
-                        "score", "memo"), r)) for r in rows]
-    # ジャンルは動画1本に複数付く．名前の昇順の一覧にする．
-    genres: dict[str, list[str]] = {}
+                        "score", "memo", "genre"), r)) for r in rows]
+    # タグは動画1本に複数付く．名前の昇順の一覧にする．
+    tags: dict[str, list[str]] = {}
     for video_id, name in conn.execute(
-            "SELECT vg.video_id, g.name FROM video_genres vg"
-            " JOIN genres g ON g.genre_id = vg.genre_id"):
-        genres.setdefault(video_id, []).append(name)
+            "SELECT vg.video_id, g.name FROM video_tags vg"
+            " JOIN tags g ON g.tag_id = vg.tag_id"):
+        tags.setdefault(video_id, []).append(name)
     # 名前も同じ構造（動画1本に複数）．
     names: dict[str, list[str]] = {}
     for video_id, name in conn.execute(
@@ -55,7 +57,7 @@ def load(conn: sqlite3.Connection) -> list[dict]:
             " JOIN names n ON n.name_id = vn.name_id"):
         names.setdefault(video_id, []).append(name)
     for v in videos:
-        v["genres"] = sorted(genres.get(v["video_id"], []))
+        v["tags"] = sorted(tags.get(v["video_id"], []))
         v["names"] = sorted(names.get(v["video_id"], []))
     return videos
 
@@ -114,7 +116,7 @@ def main() -> int:
         if ns.expect:
             expected = json.loads(ns.expect.read_text(encoding="utf-8"))
             key = lambda v: v["video_id"]  # noqa: E731
-            fields = ("video_id", "relative_path", "score", "memo", "genres", "names")
+            fields = ("video_id", "relative_path", "score", "memo", "genre", "tags", "names")
             got = [{f: v[f] for f in fields} for v in sorted(videos, key=key)]
             want = [{f: v[f] for f in fields} for v in sorted(expected, key=key)]
             report["matched"] = got == want

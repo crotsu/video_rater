@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 SCORE_MIN = 0
 SCORE_MAX = 100
 _SCHEMA_DIR = Path(__file__).parent / "schema"
@@ -102,10 +102,27 @@ def _genres(conn: sqlite3.Connection) -> list:
     return conn.execute("SELECT genre_id, name FROM genres ORDER BY genre_id").fetchall()
 
 
+def _labels_v3(conn: sqlite3.Connection) -> tuple:
+    """版3のジャンル（版4のタグになるもの）と，その付け方．予約の tags が空でなければ中止する．"""
+    if conn.execute("SELECT (SELECT COUNT(*) FROM tags) + (SELECT COUNT(*) FROM video_tags)"
+                    ).fetchone()[0]:
+        raise DbError("版3では使わないはずの tags 表に内容があります．")
+    return (conn.execute("SELECT genre_id, name, position FROM genres ORDER BY genre_id").fetchall(),
+            conn.execute("SELECT video_id, genre_id FROM video_genres ORDER BY 1, 2").fetchall(),
+            conn.execute("SELECT COUNT(*) FROM evaluations").fetchone()[0])
+
+
+def _labels_v4(conn: sqlite3.Connection) -> tuple:
+    return (conn.execute("SELECT tag_id, name, position FROM tags ORDER BY tag_id").fetchall(),
+            conn.execute("SELECT video_id, tag_id FROM video_tags ORDER BY 1, 2").fetchall(),
+            conn.execute("SELECT COUNT(*) FROM evaluations").fetchone()[0])
+
+
 # 移行元の版 → (移行手順, 移行前に数えるもの, 移行後に数えるもの)．前後の値が一致しなければ取り消す．
 _MIGRATIONS = {
     "1": ("migrate_v1_to_v2.sql", _counts_v1, _counts_v2),
     "2": ("migrate_v2_to_v3.sql", _genres, _genres),
+    "3": ("migrate_v3_to_v4.sql", _labels_v3, _labels_v4),
 }
 
 

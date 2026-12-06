@@ -13,7 +13,8 @@ export interface VideoItem {
   file_status: FileStatus;
   created_at: string;
   score: number | null;
-  genre_ids: number[];
+  genre_id: number | null; // ジャンルは1つだけ
+  tag_ids: number[];
   name_ids: number[];
   has_memo: boolean;
   evaluated_at: string;
@@ -26,13 +27,13 @@ export interface VideoDetail extends VideoItem {
   memo: string;
 }
 
-/** ジャンルや名前のように，動画に複数付けられる選択式の分類． */
+/** ジャンル・タグ・名前のような，選択式の分類（ジャンルは1本に1つ，タグと名前は複数）． */
 export interface Label {
   id: number;
   name: string;
   video_count: number;
 }
-export type Genre = Label;
+export type Tag = Label;
 
 export interface LabelApi {
   list: () => Promise<Label[]>;
@@ -90,6 +91,7 @@ export interface Filters {
   rated: "all" | "rated" | "unrated";
   status: "present" | "missing" | "all";
   genre: string;
+  tag: string;
   name: string;
   sort: "title" | "score" | "created" | "duration" | "evaluated";
   order: "asc" | "desc";
@@ -107,7 +109,8 @@ export interface Candidate {
 
 export interface EvaluationInput {
   title?: string;
-  genre_ids: number[];
+  genre_id: number | null;
+  tag_ids: number[];
   name_ids: number[];
   score: number | null;
   memo: string;
@@ -141,7 +144,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 
 type RawLabel = Record<string, number | string>;
 
-function labelApi(kind: "genres" | "names", key: string): LabelApi {
+function labelApi(kind: "genres" | "tags" | "names", key: string): LabelApi {
   const toLabel = (r: RawLabel): Label => ({
     id: r[key] as number, name: r.name as string, video_count: (r.video_count as number) ?? 0,
   });
@@ -160,6 +163,7 @@ export const api = {
     const p = new URLSearchParams({ rated: f.rated, status: f.status, sort: f.sort, order: f.order });
     if (f.q.trim()) p.set("q", f.q.trim());
     if (f.genre) p.set("genre", f.genre);
+    if (f.tag) p.set("tag", f.tag);
     if (f.name) p.set("name", f.name);
     return request<VideoItem[]>("GET", `/api/videos?${p}`);
   },
@@ -170,6 +174,7 @@ export const api = {
   renameFile: (id: string, name: string) =>
     request<VideoDetail>("PUT", `/api/videos/${encodeURIComponent(id)}/file-name`, { name }),
   genres: labelApi("genres", "genre_id"),
+  tags: labelApi("tags", "tag_id"),
   names: labelApi("names", "name_id"),
   applySettings: (video_dir: string, db_path: string, create_db: boolean, cache_dir: string) =>
     request<AppState>("POST", "/api/settings", { video_dir, db_path, create_db, cache_dir }),

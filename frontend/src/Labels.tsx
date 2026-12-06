@@ -2,12 +2,13 @@ import { useState } from "react";
 import type { Label, LabelApi } from "./api";
 import type { Ask } from "./App";
 
-/** 採点画面で使う，押すたびに付け外しする選択欄（ジャンル，名前）． */
+/** 採点画面で使う，押すたびに付け外しする選択欄（タグ，名前）． */
 export function LabelPicker(props: {
-  title: string; // 例：「ジャンル」
-  testid: string; // 例：「genre」
+  title: string; // 例：「タグ」
+  testid: string; // 例：「tag」
   labels: Label[];
   selected: number[];
+  single?: boolean; // 1つだけ選べる（ジャンル）．別のものを押すと入れ替わる
   onChange: (ids: number[]) => void;
   onAdd: (name: string) => Promise<void>; // 追加して，この動画に付ける
 }) {
@@ -17,7 +18,7 @@ export function LabelPicker(props: {
   const toggle = (id: number) =>
     props.onChange(selected.includes(id)
       ? selected.filter((x) => x !== id)
-      : [...selected, id].sort((a, b) => a - b));
+      : props.single ? [id] : [...selected, id].sort((a, b) => a - b));
 
   const add = async () => {
     const name = (text ?? "").trim();
@@ -33,7 +34,7 @@ export function LabelPicker(props: {
   return (
     <>
       <div className="field" role="group" aria-label={title}>
-        <span>{title}（複数選べます．押すたびに付け外し）</span>
+        <span>{title}{props.single ? "（1つだけ．もう一度押すと外れます）" : "（複数選べます．押すたびに付け外し）"}</span>
         <div className="label-picker" data-testid={`${testid}s`}>
           {labels.map((l) => {
             const on = selected.includes(l.id);
@@ -64,7 +65,7 @@ export function LabelPicker(props: {
   );
 }
 
-/** 管理画面で使う，追加・名前の変更・削除・並べ替えの一覧（ジャンル，名前）． */
+/** 管理画面で使う，追加・名前の変更・削除・並べ替えの一覧（タグ，名前）． */
 export function LabelEditor(props: {
   title: string;
   testid: string;

@@ -1,21 +1,22 @@
 import { useEffect, useState } from "react";
 import { api, formatBytes, formatDuration, statusLabel } from "./api";
-import type { AppState, Candidate, Filters, Genre, Label, VideoItem } from "./api";
+import type { AppState, Candidate, Filters, Tag, Label, VideoItem } from "./api";
 import { LabelEditor } from "./Labels";
 import type { Ask } from "./App";
 
 interface Props {
   state: AppState;
-  genres: Genre[];
+  genres: Label[];
+  tags: Tag[];
   names: Label[];
   refreshKey: string;
   ask: Ask;
   onStateChanged: (state?: AppState) => void;
-  onGenresChanged: () => Promise<void>;
+  onTagsChanged: () => Promise<void>;
   onDataChanged: () => void;
 }
 
-const LOST: Filters = { q: "", rated: "all", status: "missing", genre: "", name: "", sort: "title", order: "asc" };
+const LOST: Filters = { q: "", rated: "all", status: "missing", genre: "", tag: "", name: "", sort: "title", order: "asc" };
 
 function SettingsForm({ state, onStateChanged }: Pick<Props, "state" | "onStateChanged">) {
   const [videoDir, setVideoDir] = useState(state.video_dir ?? "");
@@ -168,7 +169,7 @@ function Relink({ video, ask, onDone }: { video: VideoItem; ask: Ask; onDone: ()
 }
 
 export function ManageView(props: Props) {
-  const { state, genres, ask } = props;
+  const { state, tags, ask } = props;
   const [lost, setLost] = useState<VideoItem[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -302,9 +303,11 @@ export function ManageView(props: Props) {
           </section>
 
           <LabelEditor title="名前" testid="name" labels={props.names} api={api.names} ask={ask}
-            run={run} onChanged={props.onGenresChanged} />
-          <LabelEditor title="ジャンル" testid="genre" labels={genres} api={api.genres} ask={ask}
-            run={run} onChanged={props.onGenresChanged} />
+            run={run} onChanged={props.onTagsChanged} />
+          <LabelEditor title="ジャンル" testid="genre" labels={props.genres} api={api.genres} ask={ask}
+            run={run} onChanged={props.onTagsChanged} />
+          <LabelEditor title="タグ" testid="tag" labels={tags} api={api.tags} ask={ask}
+            run={run} onChanged={props.onTagsChanged} />
         </>
       )}
     </div>

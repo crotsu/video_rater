@@ -164,13 +164,14 @@ def _inside(child: Path, parent: Path) -> bool:
 
 class EvaluationIn(BaseModel):
     title: str | None = Field(default=None, max_length=500)
-    genre_ids: list[StrictInt] = Field(default_factory=list, max_length=200)
+    tag_ids: list[StrictInt] = Field(default_factory=list, max_length=200)
+    genre_id: StrictInt | None = None  # ジャンルは1つだけ．None は「なし」
     name_ids: list[StrictInt] = Field(default_factory=list, max_length=200)
     score: StrictInt | None = Field(default=None, ge=dbm.SCORE_MIN, le=dbm.SCORE_MAX)
     memo: str = Field(default="", max_length=100_000)
 
 
-class GenreIn(BaseModel):
+class TagIn(BaseModel):
     name: str = Field(max_length=100)
 
 
@@ -300,7 +301,7 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
         present = d["file_status"] == "present"
         d["size_bytes"] = source[0]
         d["has_memo"] = bool(d["has_memo"])
-        for column, out in (("genre_list", "genre_ids"), ("name_list", "name_ids")):
+        for column, out in (("tag_list", "tag_ids"), ("name_list", "name_ids")):
             text = d.pop(column)
             d[out] = sorted(int(g) for g in text.split(",")) if text else []
         d["poster"] = present and rt.cache.status("poster", d["video_id"], source) == "ok"
@@ -311,9 +312,9 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
     select_item = (
         "SELECT v.video_id, v.title, v.relative_path, v.duration_seconds, v.width,"
         " v.height, v.size_bytes AS size_bytes_raw, v.mtime_ns, v.file_status,"
-        " v.created_at, e.score, (e.memo <> '') AS has_memo,"
-        " (SELECT group_concat(g.genre_id) FROM video_genres g"
-        "  WHERE g.video_id = v.video_id) AS genre_list,"
+        " v.created_at, e.score, e.genre_id, (e.memo <> '') AS has_memo,"
+        " (SELECT group_concat(g.tag_id) FROM video_tags g"
+        "  WHERE g.video_id = v.video_id) AS tag_list,"
         " (SELECT group_concat(n.name_id) FROM video_names n"
         "  WHERE n.video_id = v.video_id) AS name_list,"
         " e.updated_at AS evaluated_at"
@@ -480,16 +481,19 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
         rt.worker.wake()
         return {"removed": removed}
 
-    # ---- ジャンルと名前（どちらも，動画に複数付けられる選択式の分類） ----
+    # ---- タグと名前（どちらも，動画に複数付けられる選択式の分類） ----
 
-    def register_labels(kind: str, table: str, key: str, link: str, word: str) -> None:
+    def register_labels(kind: str, table: str, key: str, link: str, word: str,
+                        unlink: str | None = None) -> None:
+        """link は，動画との結び付きを持つ表．unlink は，結び付きを外すSQL（省略時は行を消す）．"""
+        unlink = unlink or f"DELETE FROM {link} WHERE {key}=?"
         def listing(conn: sqlite3.Connection) -> list[dict]:
             return [dict(r) for r in conn.execute(
                 f"SELECT t.{key}, t.name, COUNT(l.video_id) AS video_count"
                 f" FROM {table} t LEFT JOIN {link} l USING ({key})"
                 f" GROUP BY t.{key} ORDER BY t.position, t.{key}")]
 
-        def clean(body: GenreIn) -> str:
+        def clean(body: TagIn) -> str:
             name = body.name.strip()
             if not name:
                 raise HTTPException(400, f"{word}を入力してください．")
@@ -501,7 +505,7 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
                 return listing(conn)
 
         @app.post(f"/api/{kind}", name=f"add_{kind}")
-        def post_label(body: GenreIn):
+        def post_label(body: TagIn):
             name = clean(body)
             with database() as conn:
                 try:
@@ -529,7 +533,7 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
                 return listing(conn)
 
         @app.put(f"/api/{kind}/{{label_id}}", name=f"rename_{kind}")
-        def put_label(label_id: int, body: GenreIn):
+        def put_label(label_id: int, body: TagIn):
             name = clean(body)
             with database() as conn:
                 try:
@@ -549,14 +553,17 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
                 try:
                     with conn:
                         if force:
-                            conn.execute(f"DELETE FROM {link} WHERE {key}=?", (label_id,))
+                            conn.execute(unlink, (label_id,))
                         conn.execute(f"DELETE FROM {table} WHERE {key}=?", (label_id,))
                 except sqlite3.IntegrityError as exc:
                     raise HTTPException(
                         409, "使っている動画があるため削除できません．") from exc
             return {"deleted": True}
 
-    register_labels("genres", "genres", "genre_id", "video_genres", "ジャンル名")
+    register_labels("tags", "tags", "tag_id", "video_tags", "タグ名")
+    # ジャンルは1本に1つで，evaluations.genre_id に持つ．外すときは行を消さず NULL にする
+    register_labels("genres", "genres", "genre_id", "evaluations", "ジャンル名",
+                    unlink="UPDATE evaluations SET genre_id=NULL WHERE genre_id=?")
     register_labels("names", "names", "name_id", "video_names", "名前")
 
     # ---- 動画と評価 -------------------------------------------------
@@ -566,6 +573,7 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
         q: str = "",
         rated: Literal["all", "rated", "unrated"] = "all",
         status: Literal["present", "missing", "all"] = "present",
+        tag: str = "",
         genre: str = "",
         name: str = "",
         score_min: int | None = Query(default=None, ge=0, le=100),
@@ -589,7 +597,7 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
             where.append("v.file_status = 'present'")
         elif status == "missing":
             where.append("v.file_status <> 'present'")
-        for value, link, key, word in ((genre, "video_genres", "genre_id", "ジャンル"),
+        for value, link, key, word in ((tag, "video_tags", "tag_id", "タグ"),
                                        (name, "video_names", "name_id", "名前")):
             if value == "none":
                 where.append(f"NOT EXISTS (SELECT 1 FROM {link} l"
@@ -600,6 +608,13 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
                 where.append(f"EXISTS (SELECT 1 FROM {link} l"
                              f" WHERE l.video_id = v.video_id AND l.{key} = ?)")
                 args.append(int(value))
+        if genre == "none":
+            where.append("e.genre_id IS NULL")
+        elif genre:
+            if not genre.isdigit():
+                raise HTTPException(400, "ジャンルの指定が正しくありません．")
+            where.append("e.genre_id = ?")
+            args.append(int(genre))
         if score_min is not None:
             where.append("e.score >= ?")
             args.append(score_min)
@@ -638,13 +653,13 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
             try:
                 with conn:
                     conn.execute(
-                        "UPDATE evaluations SET score=?, memo=?,"
+                        "UPDATE evaluations SET score=?, memo=?, genre_id=?,"
                         " updated_at=? WHERE video_id=?",
-                        (body.score, body.memo, now, video_id))
-                    conn.execute("DELETE FROM video_genres WHERE video_id=?", (video_id,))
+                        (body.score, body.memo, body.genre_id, now, video_id))
+                    conn.execute("DELETE FROM video_tags WHERE video_id=?", (video_id,))
                     conn.executemany(
-                        "INSERT INTO video_genres (video_id, genre_id) VALUES (?, ?)",
-                        [(video_id, g) for g in sorted(set(body.genre_ids))])
+                        "INSERT INTO video_tags (video_id, tag_id) VALUES (?, ?)",
+                        [(video_id, g) for g in sorted(set(body.tag_ids))])
                     conn.execute("DELETE FROM video_names WHERE video_id=?", (video_id,))
                     conn.executemany(
                         "INSERT INTO video_names (video_id, name_id) VALUES (?, ?)",
@@ -657,7 +672,7 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
                             "UPDATE videos SET title=?, updated_at=? WHERE video_id=?",
                             (title, now, video_id))
             except sqlite3.IntegrityError as exc:
-                raise HTTPException(400, "保存できない値です（ジャンル，名前，または得点）．") from exc
+                raise HTTPException(400, "保存できない値です（ジャンル，タグ，名前，または得点）．") from exc
             return _detail(conn, video_id)
 
     @app.put("/api/videos/{video_id}/file-name")

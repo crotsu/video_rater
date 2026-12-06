@@ -1,26 +1,28 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, formatBytes, formatDuration, statusLabel } from "./api";
-import type { Genre, Label, VideoDetail } from "./api";
+import type { Tag, Label, VideoDetail } from "./api";
 import { LabelPicker } from "./Labels";
 
 interface Props {
   videoId: string;
   ids: string[]; // 一覧を開いた時点の並び．「次へ」はこの順に進む
-  genres: Genre[];
+  genres: Label[];
+  tags: Tag[];
   names: Label[];
   scoreMin: number;
   scoreMax: number;
   onNavigate: (id: string) => void;
   onBack: () => void;
   onSaved: () => void;
-  onGenresChanged: () => Promise<void>;
+  onTagsChanged: () => Promise<void>;
   setDirty: (dirty: boolean) => void;
   guarded: (action: () => void) => void; // 未保存の変更があれば確認してから実行する
 }
 
 interface Form {
   fileStem: string; // ファイル名のうち，拡張子を除いた部分
-  genreIds: number[]; // 昇順
+  genreId: number | null; // ジャンルは1つだけ
+  tagIds: number[]; // 昇順
   nameIds: number[]; // 昇順
   score: string; // 空文字は未採点
   memo: string;
@@ -51,7 +53,8 @@ function splitName(name: string): [string, string] {
 function toForm(d: VideoDetail): Form {
   return {
     fileStem: splitName(d.relative_path)[0],
-    genreIds: [...d.genre_ids].sort((a, b) => a - b),
+    genreId: d.genre_id,
+    tagIds: [...d.tag_ids].sort((a, b) => a - b),
     nameIds: [...d.name_ids].sort((a, b) => a - b),
     score: d.score === null ? "" : String(d.score),
     memo: d.memo,
@@ -59,7 +62,7 @@ function toForm(d: VideoDetail): Form {
 }
 
 export function WatchView(props: Props) {
-  const { videoId, ids, genres, names, scoreMin, scoreMax, setDirty, guarded } = props;
+  const { videoId, ids, genres, tags, names, scoreMin, scoreMax, setDirty, guarded } = props;
   const [detail, setDetail] = useState<VideoDetail | null>(null);
   const [form, setForm] = useState<Form | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -110,7 +113,7 @@ export function WatchView(props: Props) {
   const dirty = useMemo(() => {
     if (!detail || !form) return false;
     const base = toForm(detail);
-    return base.fileStem !== form.fileStem || base.genreIds.join(",") !== form.genreIds.join(",") ||
+    return base.fileStem !== form.fileStem || base.genreId !== form.genreId || base.tagIds.join(",") !== form.tagIds.join(",") ||
       base.nameIds.join(",") !== form.nameIds.join(",") ||
       base.score !== form.score.trim() || base.memo !== form.memo;
   }, [detail, form]);
@@ -156,7 +159,7 @@ export function WatchView(props: Props) {
         setDetail(await api.renameFile(videoId, form.fileStem));
       }
       const saved = await api.saveEvaluation(videoId, {
-        genre_ids: form.genreIds, name_ids: form.nameIds, score, memo: form.memo,
+        genre_id: form.genreId, tag_ids: form.tagIds, name_ids: form.nameIds, score, memo: form.memo,
       });
       setDetail(saved);
       setForm(toForm(saved));
@@ -209,11 +212,25 @@ export function WatchView(props: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const addLabel = (kind: "genres" | "names", field: "genreIds" | "nameIds") => async (name: string) => {
+  const addLabel = (kind: "tags" | "names", field: "tagIds" | "nameIds") => async (name: string) => {
     try {
       const created = await api[kind].add(name);
-      await props.onGenresChanged();
+      await props.onTagsChanged();
       setForm((f) => (f ? { ...f, [field]: [...new Set([...f[field], created.id])].sort((x, y) => x - y) } : f));
+      setNotice(null);
+      setSaveError(null);
+    } catch (e) {
+      setSaveError((e as Error).message);
+      throw e;
+    }
+  };
+
+  // ジャンルを追加して，この動画のジャンルにする
+  const addGenre = async (name: string) => {
+    try {
+      const created = await api.genres.add(name);
+      await props.onTagsChanged();
+      setForm((f) => (f ? { ...f, genreId: created.id } : f));
       setNotice(null);
       setSaveError(null);
     } catch (e) {
@@ -294,8 +311,11 @@ export function WatchView(props: Props) {
         <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <LabelPicker title="名前" testid="name" labels={names} selected={form.nameIds}
             onChange={(ids) => update("nameIds", ids)} onAdd={addLabel("names", "nameIds")} />
-          <LabelPicker title="ジャンル" testid="genre" labels={genres} selected={form.genreIds}
-            onChange={(ids) => update("genreIds", ids)} onAdd={addLabel("genres", "genreIds")} />
+          <LabelPicker title="ジャンル" testid="genre" labels={genres} single
+            selected={form.genreId === null ? [] : [form.genreId]}
+            onChange={(ids) => update("genreId", ids[0] ?? null)} onAdd={addGenre} />
+          <LabelPicker title="タグ" testid="tag" labels={tags} selected={form.tagIds}
+            onChange={(ids) => update("tagIds", ids)} onAdd={addLabel("tags", "tagIds")} />
           <label>得点（{scoreMin}〜{scoreMax}．空欄は未採点）
             <div className="row">
               <input type="number" className="score-input" min={scoreMin} max={scoreMax} step={1}

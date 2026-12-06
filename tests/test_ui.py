@@ -291,20 +291,20 @@ def test_scoring_flow_save_and_next_keeps_list_state(page, server):
     page.get_by_test_id("dialog-cancel").click()
     assert page.get_by_test_id("memo").input_value() == "一行目\n二行目：日本語のメモ"
 
-    # ジャンルを追加して，保存して次へ
-    page.get_by_test_id("open-new-genre").click()
-    page.get_by_test_id("new-genre").fill("試験ジャンル")
-    page.get_by_test_id("add-genre").click()
+    # タグを追加して，保存して次へ
+    page.get_by_test_id("open-new-tag").click()
+    page.get_by_test_id("new-tag").fill("試験タグ")
+    page.get_by_test_id("add-tag").click()
     page.wait_for_function(
-        "() => [...document.querySelectorAll('[data-testid=genre-toggle][aria-pressed=true]')]"
-        ".map(b => b.innerText).join() === '試験ジャンル'")
-    # 2つ目のジャンルを足して両方付け，1つ目を外して付け直す（押すたびに付け外し）
-    page.get_by_test_id("open-new-genre").click()
-    page.get_by_test_id("new-genre").fill("試験ジャンル2")
-    page.get_by_test_id("add-genre").click()
+        "() => [...document.querySelectorAll('[data-testid=tag-toggle][aria-pressed=true]')]"
+        ".map(b => b.innerText).join() === '試験タグ'")
+    # 2つ目のタグを足して両方付け，1つ目を外して付け直す（押すたびに付け外し）
+    page.get_by_test_id("open-new-tag").click()
+    page.get_by_test_id("new-tag").fill("試験タグ2")
+    page.get_by_test_id("add-tag").click()
     page.wait_for_function(
-        "() => document.querySelectorAll('[data-testid=genre-toggle][aria-pressed=true]').length === 2")
-    first_toggle = page.get_by_test_id("genre-toggle").filter(has_text=re.compile("^試験ジャンル$"))
+        "() => document.querySelectorAll('[data-testid=tag-toggle][aria-pressed=true]').length === 2")
+    first_toggle = page.get_by_test_id("tag-toggle").filter(has_text=re.compile("^試験タグ$"))
     first_toggle.click()
     assert first_toggle.get_attribute("aria-pressed") == "false"
     first_toggle.click()
@@ -322,7 +322,7 @@ def test_scoring_flow_save_and_next_keeps_list_state(page, server):
         f"() => document.querySelector('.position').innerText === '{index + 2} / 1005'")
     saved = http.get(f"/api/videos/{first_id}").json()
     assert (saved["score"], saved["memo"]) == (85, "一行目\n二行目：日本語のメモ")
-    assert len(saved["genre_ids"]) == 2
+    assert len(saved["tag_ids"]) == 2
     assert len(saved["name_ids"]) == 1
     assert page.get_by_test_id("score").input_value() == ""  # 次の動画は未採点
 
@@ -440,33 +440,33 @@ def test_manage_view_shows_counts_and_backup(page, server):
     page.get_by_test_id("manage-message").wait_for()
     assert "バックアップを作りました" in page.get_by_test_id("manage-message").inner_text()
 
-    # ジャンルの並べ替え（↑↓）．採点画面のボタンも同じ順になる
+    # タグの並べ替え（↑↓）．採点画面のボタンも同じ順になる
     def names() -> list[str]:
-        return page.locator("[data-testid=genre-row] .name").all_inner_texts()
+        return page.locator("[data-testid=tag-row] .name").all_inner_texts()
 
     start = names()
     assert len(start) >= 2
-    page.get_by_test_id("genre-down").first.click()
+    page.get_by_test_id("tag-down").first.click()
     page.wait_for_function(
-        "want => [...document.querySelectorAll('[data-testid=genre-row] .name')]"
+        "want => [...document.querySelectorAll('[data-testid=tag-row] .name')]"
         ".map(e => e.innerText).join('|') === want",
         arg="|".join([start[1], start[0]] + start[2:]))
-    assert page.get_by_test_id("genre-up").first.is_disabled()
-    assert page.get_by_test_id("genre-down").last.is_disabled()
+    assert page.get_by_test_id("tag-up").first.is_disabled()
+    assert page.get_by_test_id("tag-down").last.is_disabled()
 
-    # マウスで掴んで移動：ジャンルを足して3つにし，末尾の行を先頭へ，先頭の行を末尾へ
+    # マウスで掴んで移動：タグを足して3つにし，末尾の行を先頭へ，先頭の行を末尾へ
     http = server["http"]
-    assert http.post("/api/genres", json={"name": "掴んで動かす"}).status_code == 200
+    assert http.post("/api/tags", json={"name": "掴んで動かす"}).status_code == 200
     page.reload()
     page.get_by_test_id("nav-manage").click()
-    page.wait_for_function("() => document.querySelectorAll('[data-testid=genre-row]').length >= 3")
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=tag-row]').length >= 3")
 
     def wait_order(want: list[str]) -> None:
         page.wait_for_function(
-            "want => [...document.querySelectorAll('[data-testid=genre-row] .name')]"
+            "want => [...document.querySelectorAll('[data-testid=tag-row] .name')]"
             ".map(e => e.innerText).join('|') === want", arg="|".join(want))
 
-    rows = page.get_by_test_id("genre-row")
+    rows = page.get_by_test_id("tag-row")
     now = names()
     rows.last.locator(".grip").drag_to(rows.first, target_position={"x": 60, "y": 2})
     now = [now[-1]] + now[:-1]
@@ -480,7 +480,7 @@ def test_manage_view_shows_counts_and_backup(page, server):
     rows.nth(1).locator(".grip").drag_to(rows.nth(1), target_position={"x": 60, "y": 2})
     page.wait_for_timeout(300)
     assert names() == now
-    assert [g["name"] for g in http.get("/api/genres").json()] == now  # 保存されている
+    assert [g["name"] for g in http.get("/api/tags").json()] == now  # 保存されている
 
     # 作り直しは確認を挟む．やめれば何も起きない
     page.get_by_test_id("regenerate-preview").click()
@@ -494,8 +494,8 @@ def test_manage_view_shows_counts_and_backup(page, server):
     page.get_by_test_id("nav-list").click()
     page.wait_for_selector("[data-testid=card]")
     page.get_by_test_id("card").first.click()
-    page.get_by_test_id("genres").wait_for()
-    assert page.get_by_test_id("genre-toggle").all_inner_texts() == now
+    page.get_by_test_id("tags").wait_for()
+    assert page.get_by_test_id("tag-toggle").all_inner_texts() == now
 
 
 def test_manage_view_deletes_labels(page, server):
@@ -595,3 +595,57 @@ def test_player_takes_most_of_the_width(page, server):
     # 右の欄の中身が横にはみ出していない
     assert page.evaluate(
         "() => { const r = document.querySelector('.rating'); return r.scrollWidth <= r.clientWidth; }")
+
+
+def test_genre_is_picked_one_at_a_time(page, server):
+    """採点画面のジャンルは1つだけ選べる．一覧で絞り込め，管理画面で編集できる（issue 4）．"""
+    http = server["http"]
+    for name in ("試験ジャンルA", "試験ジャンルB"):
+        assert http.post("/api/genres", json={"name": name}).status_code == 200
+    video = http.get("/api/videos").json()[3]
+    page.reload()
+    page.get_by_test_id("search").fill(video["title"])
+    page.locator(f"[data-video-id='{video['video_id']}']").click()
+    page.get_by_test_id("file-name").wait_for()
+
+    def pressed() -> list[str]:
+        return page.locator("[data-testid=genre-toggle][aria-pressed=true]").all_inner_texts()
+
+    toggles = page.get_by_test_id("genre-toggle")
+    toggles.filter(has_text="試験ジャンルA").click()
+    assert pressed() == ["試験ジャンルA"]
+    toggles.filter(has_text="試験ジャンルB").click()
+    assert pressed() == ["試験ジャンルB"]  # 入れ替わる
+    toggles.filter(has_text="試験ジャンルB").click()
+    assert pressed() == []  # もう一度押すと外れる
+    toggles.filter(has_text="試験ジャンルA").click()
+    # その場で追加すると，それがこの動画のジャンルになる
+    page.get_by_test_id("open-new-genre").click()
+    page.get_by_test_id("new-genre").fill("試験ジャンルC")
+    page.get_by_test_id("add-genre").click()
+    page.wait_for_function(
+        "() => [...document.querySelectorAll('[data-testid=genre-toggle][aria-pressed=true]')]"
+        ".map(e => e.innerText).join() === '試験ジャンルC'")
+    page.get_by_test_id("save").click()
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=save-state]').innerText.includes('保存しました')")
+    genres = {g["name"]: g["genre_id"] for g in http.get("/api/genres").json()}
+    assert http.get(f"/api/videos/{video['video_id']}").json()["genre_id"] == genres["試験ジャンルC"]
+
+    # 一覧：カードに出て，ジャンルで絞り込める
+    page.get_by_test_id("back").click()
+    page.get_by_test_id("search").fill("")
+    page.get_by_test_id("filter-genre").select_option(str(genres["試験ジャンルC"]))
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=card]').length === 1")
+    assert "試験ジャンルC" in page.get_by_test_id("card").first.inner_text()
+    page.get_by_test_id("filter-genre").select_option("")
+
+    # 管理・設定：ジャンルとタグは別の一覧
+    page.get_by_test_id("nav-manage").click()
+    page.get_by_test_id("genre-row").first.wait_for()
+    names = page.locator("[data-testid=genre-row] .name").all_inner_texts()
+    assert names == ["試験ジャンルA", "試験ジャンルB", "試験ジャンルC"]
+    assert "試験ジャンルA" not in page.locator("[data-testid=tag-row] .name").all_inner_texts()
+    # あと片付け（ほかの試験のため）
+    for genre_id in genres.values():
+        assert http.delete(f"/api/genres/{genre_id}", params={"force": "true"}).status_code == 200
