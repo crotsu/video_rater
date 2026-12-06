@@ -133,7 +133,7 @@ def test_cache_location_can_be_chosen_and_existing_cache_moves(make_client, libr
     video = client.by_title("四色")
     old_preview = client.app.state.rt.cache.media_path("preview", video["video_id"])
     inode = old_preview.stat().st_ino
-    evaluation = {"score": 55, "memo": "場所を変えても残る"}
+    evaluation = {"score": 65, "memo": "場所を変えても残る"}
     client.http.put(f"/api/videos/{video['video_id']}/evaluation", json=evaluation)
 
     def apply(cache_dir):
@@ -164,7 +164,7 @@ def test_cache_location_can_be_chosen_and_existing_cache_moves(make_client, libr
     assert len(list(chosen.glob("*/posters/*.jpg"))) == 5
     assert client.http.get(f"/media/preview/{video['video_id']}").status_code == 200
     saved = client.http.get(f"/api/videos/{video['video_id']}").json()
-    assert (saved["score"], saved["memo"]) == (55, "場所を変えても残る")
+    assert (saved["score"], saved["memo"]) == (65, "場所を変えても残る")
     client.close()
 
     # 再起動後も同じ場所を使う．cache_dir を送らない要求では場所を変えない
@@ -248,7 +248,7 @@ def test_a14_incomplete_or_failed_generation_is_never_served(client, library):
     assert broken["duration_seconds"] is None
     assert client.http.get(f"/media/preview/{broken['video_id']}").status_code == 404
     r = client.http.put(f"/api/videos/{broken['video_id']}/evaluation",
-                        json={"score": 0, "memo": "再生できない"})
+                        json={"score": 60, "memo": "再生できない"})
     assert r.status_code == 200
     # 失敗を覚えているので，同じ原本で作り直しを繰り返さない
     client.app.state.rt.worker.wake()

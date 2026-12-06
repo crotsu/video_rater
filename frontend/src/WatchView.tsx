@@ -143,7 +143,9 @@ export function WatchView(props: Props) {
     const text = form.score.trim();
     let score: number | null = null;
     if (text !== "") {
-      if (!/^\d+$/.test(text) || Number(text) < scoreMin || Number(text) > scoreMax) {
+      // 以前に付けた範囲外の得点は，変えていなければそのまま保存できる
+      const unchanged = detail !== null && detail.score !== null && String(detail.score) === text;
+      if (!unchanged && (!/^\d+$/.test(text) || Number(text) < scoreMin || Number(text) > scoreMax)) {
         setSaveError(`得点は ${scoreMin}〜${scoreMax} の整数で入力してください（空欄は未採点）．`);
         return false;
       }
@@ -256,7 +258,9 @@ export function WatchView(props: Props) {
   if (!detail || !form) return <div className="view watch-view"><p className="muted">読み込み中…</p></div>;
 
   const present = detail.file_status === "present";
-  const sliderValue = /^\d+$/.test(form.score.trim()) ? Math.min(scoreMax, Number(form.score)) : 50;
+  const sliderValue = /^\d+$/.test(form.score.trim())
+    ? Math.max(scoreMin, Math.min(scoreMax, Number(form.score)))
+    : Math.round((scoreMin + scoreMax) / 2);
 
   return (
     <div className="view watch-view" data-testid="watch">

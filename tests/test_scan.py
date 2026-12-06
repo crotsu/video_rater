@@ -35,8 +35,8 @@ def test_a01_thousand_videos(tmp_path, make_client):
     assert len({v["video_id"] for v in videos}) == 1000
     rated = {}
     for i, v in enumerate(videos[:20]):
-        rate(client, v["video_id"], score=i * 5, memo=f"メモ{i}")
-        rated[v["video_id"]] = i * 5
+        rate(client, v["video_id"], score=60 + i * 2, memo=f"メモ{i}")
+        rated[v["video_id"]] = 60 + i * 2
 
     state = client.scan()
     assert state["counts"]["total"] == 1000
@@ -143,9 +143,9 @@ def test_a12_same_name_different_content(client, library, sources):
 
 def test_a13_ambiguous_cases_are_not_auto_resolved(client, library, tmp_path):
     video = client.by_title("other")
-    rate(client, video["video_id"], score=30)
+    rate(client, video["video_id"], score=63)
     other = client.by_title("縦")
-    rate(client, other["video_id"], score=40)
+    rate(client, other["video_id"], score=64)
 
     # 同一内容の重複は統合しない
     shutil.copy(library / "other.mp4", library / "other_copy.mp4")
@@ -176,7 +176,7 @@ def test_a07_cache_removed_and_folder_moved(tmp_path, make_client, library):
     client = make_client()
     client.setup(library, db_path)
     for i, v in enumerate(client.videos()):
-        rate(client, v["video_id"], score=i * 10, memo=f"評価{i}\n2行目")
+        rate(client, v["video_id"], score=60 + i * 5, memo=f"評価{i}\n2行目")
     before = {v["video_id"]: (v["relative_path"], v["score"]) for v in client.videos()}
     client.wait_media()
     cache = client.config.cache_root

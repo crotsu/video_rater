@@ -8,8 +8,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 SCHEMA_VERSION = 4
-SCORE_MIN = 0
+SCORE_MIN = 0    # DBが受け付ける下限（meta の score_min と CHECK 制約）
 SCORE_MAX = 100
+# 画面とAPIで新しく付けられる得点の下限（2026年12月6日に利用者の指示で 0 から変更）．
+# DBの制約は変えていないので，以前に付けた60点未満の得点があっても，そのまま読める．
+INPUT_SCORE_MIN = 60
 _SCHEMA_DIR = Path(__file__).parent / "schema"
 
 

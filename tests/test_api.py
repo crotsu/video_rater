@@ -26,7 +26,7 @@ def test_a02_scores_tag_memo_survive_restart(make_client, library, tmp_path):
         client.by_title(t) for t in ("四色", "縦", "短い", "other"))
     second = client.http.post("/api/tags", json={"name": "旅行"}).json()
     both = sorted([tag["tag_id"], second["tag_id"]])
-    assert put(client, zero["video_id"], score=0, tag_ids=both,
+    assert put(client, zero["video_id"], score=60, tag_ids=both,
                memo=MEMO).status_code == 200
     assert put(client, high["video_id"], score=85, memo="").status_code == 200
     # 得点なしでタグとメモだけ保存できる
@@ -36,7 +36,7 @@ def test_a02_scores_tag_memo_survive_restart(make_client, library, tmp_path):
 
     again = make_client()
     saved = again.http.get(f"/api/videos/{zero['video_id']}").json()
-    assert saved["score"] == 0
+    assert saved["score"] == 60
     assert saved["memo"] == MEMO
     assert saved["tag_ids"] == both  # 複数のタグ
     assert [v["tag_ids"] for v in again.videos() if v["video_id"] == zero["video_id"]] == [both]
@@ -45,7 +45,7 @@ def test_a02_scores_tag_memo_survive_restart(make_client, library, tmp_path):
     assert pending["score"] is None and pending["memo"] == "あとで採点"
 
     unrated = {v["video_id"] for v in again.videos(rated="unrated")}
-    assert zero["video_id"] not in unrated  # 0点は未採点ではない
+    assert zero["video_id"] not in unrated  # 最低点（60点）は未採点ではない
     assert high["video_id"] not in unrated
     assert {memo_only["video_id"], untouched["video_id"]} <= unrated
     assert len(unrated) == 3
@@ -54,19 +54,19 @@ def test_a02_scores_tag_memo_survive_restart(make_client, library, tmp_path):
 
     # 保存して次へ：未採点の一覧は同じ順序を保ち，採点すると1本減る
     order = [v["video_id"] for v in again.videos(rated="unrated")]
-    assert put(again, order[0], score=50, memo="").status_code == 200
+    assert put(again, order[0], score=70, memo="").status_code == 200
     assert [v["video_id"] for v in again.videos(rated="unrated")] == order[1:]
 
     # 編集して保存し直せる
-    assert put(again, zero["video_id"], score=10, memo="書き直し").status_code == 200
+    assert put(again, zero["video_id"], score=65, memo="書き直し").status_code == 200
     assert again.http.get(f"/api/videos/{zero['video_id']}").json()["memo"] == "書き直し"
 
 
-@pytest.mark.parametrize("score", [101, -1, 85.5, "85", True])
+@pytest.mark.parametrize("score", [101, -1, 85.5, "85", True, 0, 59])
 def test_invalid_score_is_rejected(client, score):
     video = client.videos()[0]
     r = put(client, video["video_id"], score=score, memo="x")
-    assert r.status_code == 422
+    assert r.status_code == (400 if score in (0, 59) else 422)  # 60点未満は付けられない
     assert client.http.get(f"/api/videos/{video['video_id']}").json()["score"] is None
 
 
@@ -74,7 +74,7 @@ def test_unknown_tag_or_video(client):
     video = client.videos()[0]
     assert put(client, video["video_id"], tag_ids=[12345], memo="").status_code == 400
     assert put(client, video["video_id"], tag_ids="x", memo="").status_code == 422
-    assert put(client, "no-such-id", score=1, memo="").status_code == 404
+    assert put(client, "no-such-id", score=61, memo="").status_code == 404
     assert client.http.get("/api/videos/no-such-id").status_code == 404
 
 
@@ -125,8 +125,8 @@ def test_tags(client):
 def test_search_filter_sort(client):
     four, tall, short = (client.by_title(t) for t in ("四色", "縦", "短い"))
     put(client, four["video_id"], score=90, memo="夕焼けの場面が良い")
-    put(client, tall["video_id"], score=20, memo="100%おすすめ")
-    put(client, short["video_id"], score=55, memo="", title="改題した短編")
+    put(client, tall["video_id"], score=62, memo="100%おすすめ")
+    put(client, short["video_id"], score=75, memo="", title="改題した短編")
 
     assert [v["title"] for v in client.videos(q="夕焼け")] == ["四色"]
     assert [v["title"] for v in client.videos(q="短編")] == ["改題した短編"]
@@ -137,10 +137,10 @@ def test_search_filter_sort(client):
     assert [v["title"] for v in client.videos(q="音声 なし")] == ["音声なし"]
 
     by_score = client.videos(sort="score", order="desc")
-    assert [v["score"] for v in by_score] == [90, 55, 20, None, None]
-    assert [v["score"] for v in client.videos(sort="score")][:3] == [20, 55, 90]
-    assert sorted(v["score"] for v in client.videos(score_min=50)) == [55, 90]
-    assert [v["score"] for v in client.videos(score_min=30, score_max=60)] == [55]
+    assert [v["score"] for v in by_score] == [90, 75, 62, None, None]
+    assert [v["score"] for v in client.videos(sort="score")][:3] == [62, 75, 90]
+    assert sorted(v["score"] for v in client.videos(score_min=70)) == [75, 90]
+    assert [v["score"] for v in client.videos(score_min=70, score_max=80)] == [75]
 
 
 def test_title_edit_does_not_rename_file(client, library):
@@ -179,7 +179,7 @@ def test_a03_handover_with_folder_and_db_only(make_client, library, tmp_path):
     kind_names = {k["genre_id"]: k["name"] for k in kinds}
     for i, v in enumerate(client.videos()):
         if i:  # 1本は未採点のまま
-            put(client, v["video_id"], score=i * 20, memo=f"評価{i}\n改行つき",
+            put(client, v["video_id"], score=60 + i * 10, memo=f"評価{i}\n改行つき",
                 genre_id=[None, kinds[0]["genre_id"], kinds[1]["genre_id"]][i % 3],
                 tag_ids=[tag["tag_id"], extra["tag_id"]][: i % 3],
                 name_ids=[person["name_id"], second["name_id"]][: (i + 1) % 3])
@@ -237,7 +237,7 @@ def test_names_work_like_tags(make_client, library, tmp_path):
     # 名前だけでも評価として保存できる．複数付けられる．タグとは独立
     assert put(client, one["video_id"], name_ids=[a["name_id"], b["name_id"]], memo="").status_code == 200
     assert put(client, two["video_id"], name_ids=[b["name_id"]],
-               tag_ids=[tag["tag_id"]], score=50, memo="").status_code == 200
+               tag_ids=[tag["tag_id"]], score=70, memo="").status_code == 200
     assert put(client, three["video_id"], name_ids=[9999], memo="").status_code == 400
     client.close()
 
@@ -246,7 +246,7 @@ def test_names_work_like_tags(make_client, library, tmp_path):
     assert saved["name_ids"] == sorted([a["name_id"], b["name_id"]]) and saved["tag_ids"] == []
     saved = again.http.get(f"/api/videos/{two['video_id']}").json()
     assert (saved["name_ids"], saved["tag_ids"], saved["score"]) == (
-        [b["name_id"]], [tag["tag_id"]], 50)
+        [b["name_id"]], [tag["tag_id"]], 70)
     assert again.http.get("/api/names").json() == [
         {"name_id": a["name_id"], "name": "山田 太郎", "video_count": 1},
         {"name_id": b["name_id"], "name": "Alice", "video_count": 2}]
@@ -392,3 +392,29 @@ def test_genre_is_single_choice(client, library):
     assert client.http.get(f"/api/videos/{one['video_id']}").status_code == 200  # 評価の行は消えていない
     assert client.http.delete(f"/api/genres/{movie['genre_id']}").status_code == 200
     assert client.http.get("/api/genres").json() == []
+
+
+def test_score_range_is_60_to_100(client, tmp_path):
+    """新しく付けられる得点は60〜100．以前に付けた60点未満の得点は，そのまま読めて保存し直せる．"""
+    state = client.http.get("/api/state").json()
+    assert (state["score_min"], state["score_max"]) == (60, 100)
+    one, two = client.videos()[:2]
+    assert put(client, one["video_id"], score=60, memo="").status_code == 200
+    assert put(client, one["video_id"], score=100, memo="").status_code == 200
+    r = put(client, one["video_id"], score=59, memo="変えない")
+    assert r.status_code == 400 and "60〜100" in r.json()["detail"]
+    saved = client.http.get(f"/api/videos/{one['video_id']}").json()
+    assert (saved["score"], saved["memo"]) == (100, "")
+
+    # 以前の版で付けた40点（DBに直接入れて再現する）
+    import sqlite3
+    c = sqlite3.connect(tmp_path / "data" / "ratings.sqlite3")
+    c.execute("UPDATE evaluations SET score = 40 WHERE video_id = ?", (two["video_id"],))
+    c.commit()
+    c.close()
+    assert client.http.get(f"/api/videos/{two['video_id']}").json()["score"] == 40
+    assert put(client, two["video_id"], score=40, memo="メモだけ足す").status_code == 200  # 得点は変えていない
+    assert put(client, two["video_id"], score=41, memo="").status_code == 400
+    kept = client.http.get(f"/api/videos/{two['video_id']}").json()
+    assert (kept["score"], kept["memo"]) == (40, "メモだけ足す")
+    assert put(client, two["video_id"], score=None, memo="").status_code == 200  # 未採点には戻せる

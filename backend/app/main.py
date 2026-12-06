@@ -334,7 +334,7 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
             "cache_dir_is_default": rt.config.cache_dir is None,
             "folder_available": rt.folder_available(),
             "schema_version": dbm.SCHEMA_VERSION,
-            "score_min": dbm.SCORE_MIN,
+            "score_min": dbm.INPUT_SCORE_MIN,
             "score_max": dbm.SCORE_MAX,
             "can_pick": sys.platform == "darwin",
             "scan": dict(rt.scan),
@@ -649,6 +649,13 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
             if conn.execute("SELECT 1 FROM videos WHERE video_id=?",
                             (video_id,)).fetchone() is None:
                 raise HTTPException(404, "動画が見つかりません．")
+            if body.score is not None and body.score < dbm.INPUT_SCORE_MIN:
+                # 以前に付けた60点未満の得点は，変えずに保存し直すことだけ認める
+                current = conn.execute(
+                    "SELECT score FROM evaluations WHERE video_id=?", (video_id,)).fetchone()
+                if current is None or current[0] != body.score:
+                    raise HTTPException(
+                        400, f"得点は {dbm.INPUT_SCORE_MIN}〜{dbm.SCORE_MAX} の整数で入力してください．")
             now = dbm.now_iso()
             try:
                 with conn:

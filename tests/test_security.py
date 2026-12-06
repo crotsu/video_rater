@@ -63,7 +63,7 @@ def test_a16_session_token_is_required(client):
 
     # 状態を変える操作は，画面が付ける専用ヘッダがなければ拒否する
     r = client.http.put(f"/api/videos/{video['video_id']}/evaluation",
-                        json={"score": 1, "memo": ""},
+                        json={"score": 61, "memo": ""},
                         headers={"X-Requested-With": "other"})
     assert r.status_code == 403
     assert client.http.get(f"/api/videos/{video['video_id']}").json()["score"] is None
@@ -172,7 +172,7 @@ def test_a06_listens_on_loopback_only_and_makes_no_outbound_connection(library, 
             video = http.get("/api/videos").json()[0]
             assert http.get(f"/media/video/{video['video_id']}").status_code == 200
             assert http.put(f"/api/videos/{video['video_id']}/evaluation",
-                            json={"score": 5, "memo": "通信の確認"}).status_code == 200
+                            json={"score": 65, "memo": "通信の確認"}).status_code == 200
             assert http.get("/media/video/none").status_code == 404  # エラー発生時
             seen.update(_sockets(proc.pid))
 

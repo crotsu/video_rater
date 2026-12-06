@@ -281,7 +281,12 @@ def test_scoring_flow_save_and_next_keeps_list_state(page, server):
     page.get_by_test_id("score").fill("101")
     page.get_by_test_id("memo").fill("一行目\n二行目：日本語のメモ")
     page.get_by_test_id("save").click()
-    assert "0〜100" in page.get_by_test_id("save-error").inner_text()
+    assert "60〜100" in page.get_by_test_id("save-error").inner_text()
+    page.get_by_test_id("score").fill("59")  # 60点未満も付けられない
+    page.get_by_test_id("save").click()
+    assert "60〜100" in page.get_by_test_id("save-error").inner_text()
+    slider = page.get_by_label("得点スライダー")
+    assert (slider.get_attribute("min"), slider.get_attribute("max")) == ("60", "100")
     assert page.get_by_test_id("memo").input_value() == "一行目\n二行目：日本語のメモ"
     assert http.get(f"/api/videos/{first_id}").json()["score"] is None
 
@@ -326,13 +331,13 @@ def test_scoring_flow_save_and_next_keeps_list_state(page, server):
     assert len(saved["name_ids"]) == 1
     assert page.get_by_test_id("score").input_value() == ""  # 次の動画は未採点
 
-    # 0点も保存できる（未採点とは別）
+    # 最低点の60点も保存できる（未採点とは別）
     second_id = order[index + 1]
-    page.get_by_test_id("score").fill("0")
+    page.get_by_test_id("score").fill("60")
     page.get_by_test_id("save").click()
     page.wait_for_function(
         "() => document.querySelector('[data-testid=save-state]').innerText === '保存しました．'")
-    assert http.get(f"/api/videos/{second_id}").json()["score"] == 0
+    assert http.get(f"/api/videos/{second_id}").json()["score"] == 60
 
     # スキップ：保存せず，未採点のまま次へ
     third_id = order[index + 2]
