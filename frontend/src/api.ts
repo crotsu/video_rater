@@ -38,7 +38,7 @@ export interface LabelApi {
   list: () => Promise<Label[]>;
   add: (name: string) => Promise<Label>;
   rename: (id: number, name: string) => Promise<unknown>;
-  remove: (id: number) => Promise<unknown>;
+  remove: (id: number, force?: boolean) => Promise<unknown>; // force：使っている動画から外して削除
   order: (ids: number[]) => Promise<Label[]>;
 }
 
@@ -149,7 +149,7 @@ function labelApi(kind: "genres" | "names", key: string): LabelApi {
     list: async () => (await request<RawLabel[]>("GET", `/api/${kind}`)).map(toLabel),
     add: async (name) => toLabel(await request<RawLabel>("POST", `/api/${kind}`, { name })),
     rename: (id, name) => request("PUT", `/api/${kind}/${id}`, { name }),
-    remove: (id) => request("DELETE", `/api/${kind}/${id}`),
+    remove: (id, force) => request("DELETE", `/api/${kind}/${id}${force ? "?force=true" : ""}`),
     order: async (ids) => (await request<RawLabel[]>("PUT", `/api/${kind}/order`, { ids })).map(toLabel),
   };
 }

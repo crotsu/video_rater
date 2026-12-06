@@ -263,6 +263,18 @@ def test_names_work_like_genres(make_client, library, tmp_path):
     assert again.http.put(f"/api/names/{a['name_id']}", json={"name": "山田 花子"}).status_code == 200
     assert ids(q="花子") == {one["video_id"]}
     assert again.http.delete(f"/api/names/{a['name_id']}").status_code == 409  # 使用中
+    # force を付けると，動画から外して削除する．得点などは変わらない
+    extra = again.http.post("/api/names", json={"name": "外して消す"}).json()
+    before = again.http.get(f"/api/videos/{two['video_id']}").json()
+    put(again, two["video_id"], name_ids=before["name_ids"] + [extra["name_id"]],
+        genre_ids=before["genre_ids"], score=before["score"], memo=before["memo"])
+    assert again.http.delete(f"/api/names/{extra['name_id']}").status_code == 409
+    assert again.http.delete(
+        f"/api/names/{extra['name_id']}", params={"force": "true"}).status_code == 200
+    after = again.http.get(f"/api/videos/{two['video_id']}").json()
+    assert after["name_ids"] == before["name_ids"]
+    assert (after["score"], after["memo"], after["genre_ids"]) == (
+        before["score"], before["memo"], before["genre_ids"])
     put(again, one["video_id"], name_ids=[b["name_id"]], memo="")
     assert again.http.delete(f"/api/names/{a['name_id']}").status_code == 200
 

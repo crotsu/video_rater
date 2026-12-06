@@ -80,7 +80,7 @@ file_status の意味：
 | 列 | 型 | 内容 |
 |---|---|---|
 | video_id | TEXT，必須 | videos への外部キー（動画の行を消すと，この表の行も消える） |
-| genre_id | INTEGER，必須 | genres への外部キー．使用中のジャンルは削除できない |
+| genre_id | INTEGER，必須 | genres への外部キー．使用中のジャンルは，この表の行を先に消さないと削除できない（アプリは，確認のうえ動画から外して削除する） |
 
 主キーは (video_id, genre_id) の組で，同じジャンルを同じ動画に二重には付けられない．順序は持たない．ジャンルが1つも付いていない動画は，この表に行がない．
 
@@ -89,7 +89,7 @@ file_status の意味：
 動画に付ける「名前」（出演者など，利用者が自由に登録する名前）．ジャンルとまったく同じ構造で，ジャンルとは別の一覧である．
 
 - names：`name_id INTEGER PRIMARY KEY`，`name TEXT NOT NULL UNIQUE`（空白だけは不可），`position`（表示順．genres と同じ扱い）
-- video_names：`video_id`（videos への外部キー．動画の行を消すと消える），`name_id`（names への外部キー．使用中の名前は削除できない）．主キーは (video_id, name_id) の組
+- video_names：`video_id`（videos への外部キー．動画の行を消すと消える），`name_id`（names への外部キー．使用中の名前は，この表の行を先に消さないと削除できない）．主キーは (video_id, name_id) の組
 
 動画1本に0個以上，いくつでも付けられる．1つも付いていない動画は，video_names に行がない．
 

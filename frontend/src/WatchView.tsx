@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, formatBytes, formatDuration, statusLabel } from "./api";
 import type { Genre, Label, VideoDetail } from "./api";
 import { LabelPicker } from "./Labels";
@@ -64,6 +64,20 @@ export function WatchView(props: Props) {
   const [playError, setPlayError] = useState(false);
   const [speed, setSpeed] = useState(1);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const titleBox = useRef<HTMLTextAreaElement>(null);
+  const title = form?.title;
+  // タイトル欄の高さを内容に合わせ，長いファイル名も全部見えるようにする
+  useLayoutEffect(() => {
+    const fit = () => {
+      const box = titleBox.current;
+      if (!box) return;
+      box.style.height = "auto";
+      box.style.height = `${box.scrollHeight + 2}px`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [title]);
 
   useEffect(() => {
     let current = true;
@@ -260,8 +274,10 @@ export function WatchView(props: Props) {
         </div>
         <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <label>タイトル（表示名．ファイル名は変わりません）
-            <input type="text" value={form.title} data-testid="title"
-              onChange={(e) => update("title", e.target.value)} />
+            <textarea className="title-input" rows={1} value={form.title} data-testid="title"
+              ref={titleBox}
+              onChange={(e) => update("title", e.target.value.replace(/[\r\n]+/g, " "))}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) e.preventDefault(); }} />
           </label>
           <LabelPicker title="名前" testid="name" labels={names} selected={form.nameIds}
             onChange={(ids) => update("nameIds", ids)} onAdd={addLabel("names", "nameIds")} />

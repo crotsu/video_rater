@@ -301,9 +301,9 @@ export function ManageView(props: Props) {
             </p>
           </section>
 
-          <LabelEditor title="名前" testid="name" labels={props.names} api={api.names}
+          <LabelEditor title="名前" testid="name" labels={props.names} api={api.names} ask={ask}
             run={run} onChanged={props.onGenresChanged} />
-          <LabelEditor title="ジャンル" testid="genre" labels={genres} api={api.genres}
+          <LabelEditor title="ジャンル" testid="genre" labels={genres} api={api.genres} ask={ask}
             run={run} onChanged={props.onGenresChanged} />
         </>
       )}

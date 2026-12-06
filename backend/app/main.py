@@ -539,10 +539,13 @@ def create_app(config: ConfigStore, port: int, scan_on_start: bool = False) -> F
             return {key: label_id, "name": name}
 
         @app.delete(f"/api/{kind}/{{label_id}}", name=f"delete_{kind}")
-        def delete_label(label_id: int):
+        def delete_label(label_id: int, force: bool = False):
+            """force を付けると，使っている動画から外してから削除する．"""
             with database() as conn:
                 try:
                     with conn:
+                        if force:
+                            conn.execute(f"DELETE FROM {link} WHERE {key}=?", (label_id,))
                         conn.execute(f"DELETE FROM {table} WHERE {key}=?", (label_id,))
                 except sqlite3.IntegrityError as exc:
                     raise HTTPException(

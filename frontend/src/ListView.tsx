@@ -6,7 +6,7 @@ import type { Filters, Genre, Label, VideoItem } from "./api";
 const PAD = 16;
 const GAP = 14;
 const MIN_CARD = 220;
-const INFO_HEIGHT = 66;
+const INFO_HEIGHT = 106; // タイトル3行＋得点などの1行
 const HOVER_DELAY_MS = 400; // 素早く通過しただけでは再生しない
 const PREVIEW_SECTIONS = 10; // 原本を等分する数
 const PREVIEW_LENGTH = 2; // 各場面の長さ（秒）

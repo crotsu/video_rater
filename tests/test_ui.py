@@ -488,3 +488,67 @@ def test_manage_view_shows_counts_and_backup(page, server):
     page.get_by_test_id("card").first.click()
     page.get_by_test_id("genres").wait_for()
     assert page.get_by_test_id("genre-toggle").all_inner_texts() == now
+
+
+def test_manage_view_deletes_labels(page, server):
+    """削除ボタン：未使用はすぐ消え，使用中は確かめてから動画から外して消える．"""
+    http = server["http"]
+    free = http.post("/api/names", json={"name": "消す未使用"}).json()
+    used = http.post("/api/names", json={"name": "消す使用中"}).json()
+    video = http.get("/api/videos").json()[0]["video_id"]
+    assert http.put(f"/api/videos/{video}/evaluation",
+                    json={"name_ids": [used["name_id"]], "memo": ""}).status_code == 200
+    page.reload()
+    page.get_by_test_id("nav-manage").click()
+
+    def row(name: str):
+        return page.get_by_test_id("name-row").filter(has_text=name)
+
+    row("消す未使用").get_by_test_id("name-delete").click()
+    row("消す未使用").wait_for(state="detached")
+
+    row("消す使用中").get_by_test_id("name-delete").click()
+    page.get_by_test_id("dialog").wait_for()
+    page.get_by_test_id("dialog-cancel").click()
+    assert row("消す使用中").count() == 1  # やめれば残る
+    row("消す使用中").get_by_test_id("name-delete").click()
+    page.get_by_test_id("dialog-confirm").click()
+    row("消す使用中").wait_for(state="detached")
+
+    left = {n["name_id"] for n in http.get("/api/names").json()}
+    assert free["name_id"] not in left and used["name_id"] not in left
+    assert http.get(f"/api/videos/{video}").json()["name_ids"] == []
+
+
+def test_long_titles_are_shown(page, server):
+    """一覧のタイトルは3行まで，視聴画面のタイトルとファイル名は全部見える．"""
+    http = server["http"]
+    video = http.get("/api/videos").json()[0]["video_id"]
+    long = "とても長いタイトル" * 12
+    assert http.put(f"/api/videos/{video}/evaluation",
+                    json={"title": long, "memo": "長い"}).status_code == 200
+    page.reload()
+    page.get_by_test_id("search").fill("とても長いタイトル")
+    card = page.locator(".card", has_text="とても長いタイトル").first
+    card.wait_for()
+    size = card.locator(".title").evaluate(
+        "e => ({h: e.clientHeight, line: parseFloat(getComputedStyle(e).lineHeight)})")
+    assert abs(size["h"] - 3 * size["line"]) < 2  # 欄は3行分
+    lines = card.locator(".title").evaluate(
+        "e => { const r = document.createRange(); r.selectNodeContents(e);"
+        " const box = e.getBoundingClientRect();"  # 欄の中に見えている行だけを数える
+        " return new Set([...r.getClientRects()].filter(b => b.bottom <= box.bottom + 1)"
+        ".map(b => Math.round(b.top))).size; }")
+    assert lines == 3  # 文字が実際に3行に折り返している
+    other = page.evaluate(
+        "() => { const c = document.querySelector('.card'); const i = c.querySelector('.info');"
+        " return i.scrollHeight <= i.clientHeight + 1; }")
+    assert other  # 得点などの行が欄からはみ出していない
+    card.click()
+    box = page.get_by_test_id("title")
+    box.wait_for()
+    assert box.input_value() == long
+    fit = box.evaluate("e => ({fits: e.scrollHeight <= e.clientHeight + 2, rows: e.clientHeight})")
+    assert fit["fits"] and fit["rows"] > 40  # 折り返して全部見えている
+    name = page.locator(".player-meta .filename")
+    assert name.evaluate("e => e.scrollWidth <= e.clientWidth + 1")  # 切れていない

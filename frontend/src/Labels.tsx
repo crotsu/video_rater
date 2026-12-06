@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Label, LabelApi } from "./api";
+import type { Ask } from "./App";
 
 /** 採点画面で使う，押すたびに付け外しする選択欄（ジャンル，名前）． */
 export function LabelPicker(props: {
@@ -69,6 +70,7 @@ export function LabelEditor(props: {
   testid: string;
   labels: Label[];
   api: LabelApi;
+  ask: Ask; // 確認の問い合わせ
   run: (action: () => Promise<string | void>) => Promise<void>; // 失敗を画面に表示する
   onChanged: () => Promise<void>;
 }) {
@@ -92,6 +94,17 @@ export function LabelEditor(props: {
     const [moved] = ids.splice(from, 1);
     ids.splice(to > from ? to - 1 : to, 0, moved);
     act(() => props.api.order(ids));
+  };
+  // 使っている動画があれば，確かめてから，動画から外して削除する
+  const remove = (l: Label) => {
+    if (l.video_count === 0) return act(() => props.api.remove(l.id));
+    props.ask({
+      title: `${title}「${l.name}」を削除しますか？`,
+      message: `${l.video_count} 本の動画に付いています．削除すると，それらの動画から外れます．` +
+        "得点とメモは変わりません．元には戻せません．",
+      confirm: "削除する",
+      onConfirm: () => act(() => props.api.remove(l.id, true)),
+    });
   };
   const finishDrag = (commit: boolean) => {
     if (commit && drag !== null && drop !== null) place(drag, drop);
@@ -151,9 +164,8 @@ export function LabelEditor(props: {
                 <span className="muted">{l.video_count} 本</span>
                 <button type="button" className="ghost"
                   onClick={() => setEditing({ id: l.id, name: l.name })}>名前を変える</button>
-                <button type="button" className="ghost" disabled={l.video_count > 0}
-                  title={l.video_count > 0 ? "使っている動画があるので削除できません" : ""}
-                  onClick={() => act(() => props.api.remove(l.id))}>削除</button>
+                <button type="button" className="ghost" data-testid={`${testid}-delete`}
+                  onClick={() => remove(l)}>削除</button>
               </>
             )}
           </li>
