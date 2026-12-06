@@ -447,9 +447,6 @@ export function WatchView(props: Props) {
               }} />
             <span className="ext">{splitName(detail.relative_path)[1]}</span>
           </div>
-          <div className="player-keys" data-testid="player-keys">
-            キー操作（メモなどの入力中は Esc で抜けてから）：戻る A 1秒・S 3秒・D 10秒・F 30秒・G 5分／進む Z 1秒・X 3秒・C 10秒・V 30秒・B 5分／← → で30秒／空白で再生・停止
-          </div>
         </div>
         <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); confirmScore(); void save(false); }}>
           <LabelPicker title="名前" testid="name" labels={names} selected={form.nameIds}

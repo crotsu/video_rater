@@ -117,7 +117,6 @@ main { position: relative; flex: 1; min-height: 0; }
 .player video { flex: 1; min-height: 0; width: 100%; background: #000; border-radius: 8px; }
 .player-message { flex: 1; display: grid; place-items: center; text-align: center; padding: 24px; background: #000; border-radius: 8px; color: var(--muted); }
 .player-meta { display: flex; flex-wrap: wrap; row-gap: 4px; gap: 14px; align-items: center; color: var(--muted); font-size: 12px; flex: none; }
-.player-keys { color: var(--muted); font-size: 12px; flex: none; }
 .player-meta label { display: flex; gap: 6px; align-items: center; }
 .file-name { display: flex; gap: 6px; align-items: flex-end; flex: none; }
 .file-name-input { flex: 1; min-width: 0; resize: none; overflow: hidden; line-height: 1.4; overflow-wrap: anywhere; font-weight: 600; }

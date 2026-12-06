@@ -865,3 +865,11 @@ def test_shortcuts_work_after_using_the_seek_bar(page, server):
     page.wait_for_function(f"() => !{player}.paused")
     page.keyboard.press("Space")
     page.wait_for_function(f"() => {player}.paused")
+
+
+def test_key_hint_line_is_not_shown(page, server):
+    """視聴画面に「キー操作」の説明の行は出さない（issue 12）．キー操作そのものは効く．"""
+    page.get_by_test_id("card").first.click()
+    page.get_by_test_id("file-name").wait_for()
+    assert page.get_by_test_id("player-keys").count() == 0
+    assert "キー操作" not in page.get_by_test_id("watch").inner_text()
