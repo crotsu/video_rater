@@ -109,8 +109,17 @@ main { position: relative; flex: 1; min-height: 0; }
 .lost-mark { color: var(--warn); }
 
 /* ---- 視聴・採点 ---- */
-.watch-view { padding: 8px 10px 10px; gap: 8px; }
-.watch-nav { display: flex; gap: 8px; align-items: center; flex: none; }
+.watch-view { padding: 6px 8px 8px; gap: 8px; }
+/* 右の欄：上にアプリ名・画面の切り替え・前後の移動，その下に採点欄 */
+.side { display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; }
+.side-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; flex: none; }
+.side-top h1 { font-size: 14px; margin: 0 4px 0 0; letter-spacing: 0.02em; }
+.side-top nav { gap: 2px; }
+.side-top button { padding: 3px 8px; font-size: 12px; }
+.side-top .status { margin-left: 0; justify-content: flex-start; gap: 4px; flex-basis: 100%; }
+.side-top .status:empty { display: none; }
+.side-top .chip { padding: 1px 7px; font-size: 11px; }
+.watch-nav { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; flex: none; flex-basis: 100%; }
 .watch-nav .position { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .watch-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 10px; } /* 右の欄を狭くして，プレーヤーを広く取る */
 .player { display: flex; flex-direction: column; min-height: 0; gap: 6px; }
@@ -121,11 +130,10 @@ main { position: relative; flex: 1; min-height: 0; }
 .file-name { display: flex; gap: 6px; align-items: flex-end; flex: none; }
 .file-name-input { flex: 1; min-width: 0; resize: none; overflow: hidden; line-height: 1.4; overflow-wrap: anywhere; font-weight: 600; }
 .file-name .ext { color: var(--muted); padding-bottom: 7px; }
-.rating { display: flex; flex-direction: column; gap: 12px; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; overflow-y: auto; }
+.rating { display: flex; flex-direction: column; gap: 12px; min-height: 0; flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; overflow-y: auto; }
 .rating label, .panel label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 12px; }
 .rating label > *, .panel label > * { color: var(--text); font-size: 14px; }
-.rating label.grow { flex: 1; min-height: 140px; }
-.rating textarea { flex: 1; resize: none; line-height: 1.6; }
+.rating textarea.memo { resize: vertical; line-height: 1.5; height: 4.9em; min-height: 3.2em; } /* 3行分．必要なら下端を掴んで広げる */
 .score-input { width: 76px; font-size: 20px !important; font-weight: 700; text-align: center; }
 .rating .row { flex-wrap: wrap; }
 .rating .row > input[type="text"] { min-width: 0; }

@@ -873,3 +873,33 @@ def test_key_hint_line_is_not_shown(page, server):
     page.get_by_test_id("file-name").wait_for()
     assert page.get_by_test_id("player-keys").count() == 0
     assert "キー操作" not in page.get_by_test_id("watch").inner_text()
+
+
+def test_watch_view_has_no_top_bar(page, server):
+    """視聴画面：上の帯はなく，アプリ名や画面の切り替えは右の欄の上にある．メモは小さい（issue 13）．"""
+    assert page.locator("header").count() == 1  # 一覧では，これまでどおり上に帯がある
+    page.get_by_test_id("search").fill("0_四色")
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=card]').length === 1")
+    page.get_by_test_id("card").first.click()
+    page.get_by_test_id("player").wait_for()
+    assert page.locator("header").count() == 0
+    player = page.get_by_test_id("player").bounding_box()
+    assert player["y"] <= 10  # プレーヤーが画面の上端から始まる
+    side = page.get_by_test_id("side-top")
+    box = side.bounding_box()
+    assert box["x"] >= player["x"] + player["width"] and box["y"] <= 10  # 右の欄の上
+    text = side.inner_text()
+    for word in ("VideoRank", "動画一覧", "管理・設定", "一覧へ戻る", "前へ", "次へ"):
+        assert word in text
+    assert page.evaluate(
+        "() => { const s = document.querySelector('.side'); return s.scrollWidth <= s.clientWidth + 1; }")
+    memo = page.get_by_test_id("memo").bounding_box()
+    assert memo["height"] < 90  # メモは3行ほど
+    import os
+    shot = os.environ.get("VR_SHOT")
+    if shot:
+        page.screenshot(path=shot)
+    # 右の欄の「動画一覧」で一覧へ戻れる．戻ると上の帯が出る
+    page.get_by_test_id("nav-list").click()
+    page.wait_for_function("() => document.querySelector('header') !== null")
+    assert page.get_by_test_id("player").count() == 0

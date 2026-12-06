@@ -107,9 +107,10 @@ export function App() {
   ].join("|");
   const current: View = ready ? view : { name: "manage" };
 
-  return (
-    <div className="app">
-      <header>
+  // 画面上部の帯の中身．採点画面では帯を出さず，右の欄の上に置いて，プレーヤーを上端まで広げる
+  const watching = current.name === "watch";
+  const brand = (
+    <>
         <h1>VideoRank</h1>
         <nav>
           <button type="button" className={current.name !== "manage" ? "tab on" : "tab"} disabled={!ready}
@@ -117,6 +118,9 @@ export function App() {
           <button type="button" className={current.name === "manage" ? "tab on" : "tab"}
             data-testid="nav-manage" onClick={() => guarded(() => setView({ name: "manage" }))}>管理・設定</button>
         </nav>
+    </>
+  );
+  const status = (
         <div className="status">
           {connectionError && <span className="chip error">{connectionError}</span>}
           {ready && !state.folder_available && <span className="chip error">動画フォルダを参照できません</span>}
@@ -129,7 +133,11 @@ export function App() {
           {media?.state === "low_space" && <span className="chip error">空き容量不足で生成を停止中</span>}
           {state.counts && <span className="chip quiet">未採点 {state.counts.unrated} / {state.counts.present}</span>}
         </div>
-      </header>
+  );
+
+  return (
+    <div className="app">
+      {!watching && <header>{brand}{status}</header>}
       <main>
         {ready && (
           <ListView active={current.name === "list"} genres={genres} tags={tags} names={names} refreshKey={refreshKey} onOpen={openVideo} />
@@ -150,6 +158,7 @@ export function App() {
             setDirty={setDirty}
             guarded={guarded}
             registerFlush={registerFlush}
+            top={<>{brand}{status}</>}
           />
         )}
         {current.name === "manage" && (

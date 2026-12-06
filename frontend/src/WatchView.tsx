@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, formatBytes, formatDuration, statusLabel } from "./api";
+import type { ReactNode } from "react";
 import type { Tag, Label, VideoDetail } from "./api";
 import { LabelPicker } from "./Labels";
 
@@ -17,6 +18,7 @@ interface Props {
   onTagsChanged: () => Promise<void>;
   setDirty: (dirty: boolean) => void;
   guarded: (action: () => void) => void; // 未保存の変更を保存してから実行する（保存できなければ確認する）
+  top: ReactNode; // アプリ名・画面の切り替え・状態の表示．右の欄の上に置く
   registerFlush: (flush: (() => Promise<boolean>) | null) => void; // 未保存の分を保存する関数を，アプリへ渡す
 }
 
@@ -380,12 +382,20 @@ export function WatchView(props: Props) {
   if (loadError) {
     return (
       <div className="view watch-view">
+        <div className="side-top">{props.top}</div>
         <div className="banner error">{loadError}</div>
         <button type="button" onClick={props.onBack}>一覧へ戻る</button>
       </div>
     );
   }
-  if (!detail || !form) return <div className="view watch-view"><p className="muted">読み込み中…</p></div>;
+  if (!detail || !form) {
+    return (
+      <div className="view watch-view">
+        <div className="side-top">{props.top}</div>
+        <p className="muted">読み込み中…</p>
+      </div>
+    );
+  }
 
   const present = detail.file_status === "present";
   const sliderValue = /^\d+$/.test(form.score.trim())
@@ -394,15 +404,6 @@ export function WatchView(props: Props) {
 
   return (
     <div className="view watch-view" data-testid="watch">
-      <div className="watch-nav">
-        <button type="button" onClick={() => guarded(props.onBack)} data-testid="back">← 一覧へ戻る</button>
-        <span className="position">{index >= 0 ? `${index + 1} / ${ids.length}` : ""}</span>
-        <button type="button" disabled={!previousId}
-          onClick={() => previousId && guarded(() => props.onNavigate(previousId))}>前へ</button>
-        <button type="button" disabled={!nextId} data-testid="skip"
-          title="次の動画へ（⌘/Ctrl + Enter なら，入っている点で確定して次へ）"
-          onClick={goNext}>次へ</button>
-      </div>
       <div className="watch-body">
         <div className="player">
           {present && !playError ? (
@@ -448,6 +449,19 @@ export function WatchView(props: Props) {
             <span className="ext">{splitName(detail.relative_path)[1]}</span>
           </div>
         </div>
+        <div className="side">
+          <div className="side-top" data-testid="side-top">
+            {props.top}
+            <div className="watch-nav">
+              <button type="button" onClick={() => guarded(props.onBack)} data-testid="back">← 一覧へ戻る</button>
+              <span className="position">{index >= 0 ? `${index + 1} / ${ids.length}` : ""}</span>
+              <button type="button" disabled={!previousId}
+                onClick={() => previousId && guarded(() => props.onNavigate(previousId))}>前へ</button>
+              <button type="button" disabled={!nextId} data-testid="skip"
+                title="次の動画へ（⌘/Ctrl + Enter なら，入っている点で確定して次へ）"
+                onClick={goNext}>次へ</button>
+            </div>
+          </div>
         <form className="rating" noValidate onSubmit={(e) => { e.preventDefault(); confirmScore(); void save(false); }}>
           <LabelPicker title="名前" testid="name" labels={names} selected={form.nameIds}
             onChange={(ids) => update("nameIds", ids)} onAdd={addLabel("names", "nameIds")} />
@@ -474,8 +488,8 @@ export function WatchView(props: Props) {
           </label>
           <button type="button" className="ghost unrate" disabled={form.score === ""}
             data-testid="unrate" onClick={() => update("score", "")}>未採点に戻す</button>
-          <label className="grow">メモ
-            <textarea value={form.memo} data-testid="memo"
+          <label>メモ
+            <textarea className="memo" rows={3} value={form.memo} data-testid="memo"
               onChange={(e) => update("memo", e.target.value, true)} onBlur={() => void save(false)} />
           </label>
           {saveError && <div className="banner error" data-testid="save-error">{saveError}</div>}
@@ -485,6 +499,7 @@ export function WatchView(props: Props) {
             </span>
           </div>
         </form>
+        </div>
       </div>
     </div>
   );
